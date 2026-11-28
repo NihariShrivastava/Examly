@@ -552,8 +552,21 @@ export function TestBuilderPage() {
   });
 
   const publishMutation = useMutation({
-    mutationFn: (status: 'published' | 'draft') =>
-      apiFetch(`/api/tests/${testId}/publish`, { method: 'POST', body: JSON.stringify({ status }) }),
+    mutationFn: async (status: 'published' | 'draft') => {
+      await apiFetch(`/api/tests/${testId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          title,
+          description,
+          category: category.trim() || 'Mixed',
+          durationMinutes: Number(durationMinutes),
+          cutoffMarks: cutoffMarks.trim() === '' ? null : Number(cutoffMarks),
+          ...(windowStart ? { windowStart: new Date(windowStart).toISOString() } : {}),
+          ...(windowEnd ? { windowEnd: new Date(windowEnd).toISOString() } : {}),
+        }),
+      });
+      return apiFetch(`/api/tests/${testId}/publish`, { method: 'POST', body: JSON.stringify({ status }) });
+    },
     onSuccess: (_, status) => {
       toast.success(status === 'published' ? 'Test published!' : 'Moved to draft');
       qc.invalidateQueries({ queryKey: queryKeys.tests.detail(testId) });
