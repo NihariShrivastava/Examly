@@ -1,0 +1,1 @@
+ALTER TABLE `tests` ADD `cutoff_marks` real;

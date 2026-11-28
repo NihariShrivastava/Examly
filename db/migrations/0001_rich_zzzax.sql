@@ -1,0 +1,1 @@
+ALTER TABLE `student_profiles` ADD `encrypted_password` text;

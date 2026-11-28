@@ -1,0 +1,41 @@
+{
+  "version": "7",
+  "dialect": "sqlite",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "6",
+      "when": 1795606532832,
+      "tag": "0000_easy_james_howlett",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795770424589,
+      "tag": "0001_rich_zzzax",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1795851292620,
+      "tag": "0002_soft_talisman",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1795875471957,
+      "tag": "0003_tricky_may_parker",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1795876458966,
+      "tag": "0004_mysterious_sasquatch",
+      "breakpoints": true
+    }
+  ]
+}

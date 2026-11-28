@@ -1,0 +1,168 @@
+import { describe, it, expect } from 'vitest';
+import { parseDocxHtmlToQuestions } from '../shared/docxParser.ts';
+
+describe('Word (.docx) Question Parser', () => {
+  it('parses MCQs with options, answer, marks, negative, and explanation', () => {
+    const html = `
+      <p>Q1. What is 15% of 200?</p>
+      <p>A) 20</p>
+      <p>B) 30</p>
+      <p>C) 25</p>
+      <p>D) 35</p>
+      <p>Answer: B</p>
+      <p>Marks: 3</p>
+      <p>Negative: 1</p>
+      <p>Explanation: 0.15 * 200 = 30.</p>
+    `;
+
+    const result = parseDocxHtmlToQuestions(html);
+    expect(result.questions).toHaveLength(1);
+    const q = result.questions[0];
+    expect(q.type).toBe('mcq_single');
+    expect(q.options).toHaveLength(4);
+    expect(q.options[1].isCorrect).toBe(true);
+    expect(q.positiveMarks).toBe(3);
+    expect(q.negativeMarks).toBe(1);
+    expect(q.hasError).toBe(false);
+  });
+
+  it('detects TITA questions when no options are present', () => {
+    const html = `
+      <p>Q2. Find the remainder when 2^10 is divided by 7.</p>
+      <p>Answer: 2</p>
+      <p>Marks: 3</p>
+      <p>Negative: 0</p>
+    `;
+
+    const result = parseDocxHtmlToQuestions(html);
+    expect(result.questions).toHaveLength(1);
+    expect(result.questions[0].type).toBe('tita');
+    expect(result.questions[0].correctAnswer).toBe('2');
+    expect(result.questions[0].negativeMarks).toBe(0);
+  });
+
+  it('parses inline options on a single line and flags missing answers', () => {
+    const html = `
+      <p>Q3. Pick the odd one out.</p>
+      <p>A) Alpha B) Beta C) Gamma D) Chair</p>
+    `;
+
+    const result = parseDocxHtmlToQuestions(html);
+    expect(result.questions).toHaveLength(1);
+    expect(result.questions[0].options).toHaveLength(4);
+    expect(result.questions[0].hasError).toBe(true);
+    expect(result.questions[0].warnings.length).toBeGreaterThan(0);
+  });
+
+  it('parses Part I questions + Part II Answer Key & Detailed Solutions without duplicating questions', () => {
+    const html = `
+      <p>CAT Quantitative Aptitude &amp; LRDI Practice Set 2</p>
+      <p>PART I: PRACTICE QUESTIONS</p>
+      <p>Question 1  [Numeric (TITA) • Number Systems]</p>
+      <p>Let N be a positive integer such that the sum of all positive divisors of N is 124. What is N?</p>
+      <p>Your Answer: ________________________</p>
+      <p>Question 2  [True / False • Algebra &amp; Inequalities]</p>
+      <p>True or False: For all real values of x, y, and z, x^2 + 4y^2 + 9z^2 >= 2xy + 6yz + 3zx.</p>
+      <p>Your Answer: ________________________</p>
+      <p>Question 5  [True / False • Averages &amp; Statistics]</p>
+      <p>True or False: The maximum possible value of the largest integer is 45.</p>
+      <p>Your Answer: ________________________</p>
+      <p>Question 10  [Numeric (TITA) • Data Interpretation (Percentage Change)]</p>
+      <p>What is the total number of tasks across Alpha and Beta combined in Q2?</p>
+      <p>Your Answer: ________________________</p>
+      <p>PART II: ANSWER KEY &amp; DETAILED SOLUTIONS</p>
+      <p>Quick Answer Key Reference</p>
+      <table>
+        <tr><th>Q. No.</th><th>Question Format</th><th>Topic Area</th><th>Correct Answer</th></tr>
+        <tr><td>1</td><td>Numeric (TITA)</td><td>Number Systems</td><td>75</td></tr>
+        <tr><td>2</td><td>True / False</td><td>Algebra &amp; Inequalities</td><td>True</td></tr>
+        <tr><td>5</td><td>True / False</td><td>Averages &amp; Statistics</td><td>False</td></tr>
+        <tr><td>10</td><td>Numeric (TITA)</td><td>Data Interpretation (Percentage Change)</td><td>98</td></tr>
+      </table>
+      <p>Step-by-Step Explanations</p>
+      <p>Q1. Correct Answer: 75  (Number Systems)</p>
+      <p>Therefore, N = 5^2 * 3 = 75.</p>
+      <p>Q2. Correct Answer: True  (Algebra &amp; Inequalities)</p>
+      <p>Sum of squares is always non-negative. Hence, True.</p>
+      <p>Q5. Correct Answer: False  (Averages &amp; Statistics)</p>
+      <p>Maximum value is 60 (not 45). Hence, False.</p>
+      <p>Q10. Correct Answer: 98  (Data Interpretation (Percentage Change))</p>
+      <p>Combined Q2 tasks = 50 + 48 = 98.</p>
+    `;
+
+    const result = parseDocxHtmlToQuestions(html);
+    expect(result.questions).toHaveLength(4);
+    expect(result.questions.every((q) => !q.hasError)).toBe(true);
+
+    expect(result.questions[0].type).toBe('tita');
+    expect(result.questions[0].correctAnswer).toBe('75');
+    expect(result.questions[0].topic).toBe('Number Systems');
+    expect(result.questions[0].promptHtml).not.toContain('Your Answer');
+    expect(result.questions[0].explanationHtml).toContain('75');
+
+    expect(result.questions[1].type).toBe('true_false');
+    expect(result.questions[1].correctAnswer).toBe('A');
+    expect(result.questions[1].options.map((o) => o.isCorrect)).toEqual([true, false]);
+
+    expect(result.questions[2].type).toBe('true_false');
+    expect(result.questions[2].correctAnswer).toBe('B');
+    expect(result.questions[2].options.map((o) => o.isCorrect)).toEqual([false, true]);
+
+    expect(result.questions[3].type).toBe('tita');
+    expect(result.questions[3].correctAnswer).toBe('98');
+    expect(result.questions[3].topic).toBe('Data Interpretation (Percentage Change)');
+  });
+
+  it('parses Section I/II/III + Set passages + Answer Key & Explanations with em-dash explanations', () => {
+    const html = `
+      <p>CAT Mock Practice Set</p>
+      <p>Section I — VARC (Questions 1–10)</p>
+      <p>1. What is the central idea?</p>
+      <p>A. Road widening is always ineffective.</p>
+      <p>B. Congestion is caused only by poor driving habits.</p>
+      <p>C. Transport solutions should account for how people change their behaviour.</p>
+      <p>D. Public transport is the only solution.</p>
+      <p>Section II — DILR (Questions 11–20)</p>
+      <p>Set 1 (Q11–15): Five students A, B, C, D and E scored different marks.</p>
+      <p>11. Who scored the highest?</p>
+      <p>A. A</p>
+      <p>B. B</p>
+      <p>C. C</p>
+      <p>D. D</p>
+      <p>Section III — Quantitative Aptitude (Questions 21–30)</p>
+      <p>30. A number is first increased by 20% and then decreased by 20%.</p>
+      <p>A. No change</p>
+      <p>B. 2% decrease</p>
+      <p>C. 4% decrease</p>
+      <p>D. 4% increase</p>
+      <p>Answer Key &amp; Explanations</p>
+      <p>VARC</p>
+      <p>Q1. Answer: C — The passage argues that policy must account for behavioural responses over time.</p>
+      <p>DILR</p>
+      <p>Q11. Answer: D — The order is D &gt; C &gt; A &gt; B &gt; E.</p>
+      <p>Quantitative Aptitude</p>
+      <p>Q30. Answer: C — Taking 100: after +20% it is 120; after -20% it is 96, a net 4% decrease.</p>
+    `;
+
+    const result = parseDocxHtmlToQuestions(html);
+    expect(result.questions).toHaveLength(3);
+    expect(result.questions.every((q) => !q.hasError)).toBe(true);
+
+    expect(result.questions[0].topic).toBe('VARC');
+    expect(result.questions[0].correctAnswer).toBe('C');
+    expect(result.questions[0].options[2].isCorrect).toBe(true);
+    expect(result.questions[0].options[3].contentHtml).not.toContain('Section II');
+    expect(result.questions[0].explanationHtml).toContain('behavioural responses');
+
+    expect(result.questions[1].topic).toBe('DILR');
+    expect(result.questions[1].passageContent).toContain('Five students A, B, C, D and E');
+    expect(result.questions[1].correctAnswer).toBe('D');
+    expect(result.questions[1].options[3].isCorrect).toBe(true);
+    expect(result.questions[1].options[3].contentHtml).not.toContain('Section III');
+
+    expect(result.questions[2].topic).toBe('Quantitative Aptitude');
+    expect(result.questions[2].correctAnswer).toBe('C');
+    expect(result.questions[2].options[2].isCorrect).toBe(true);
+    expect(result.questions[2].options[3].contentHtml).not.toContain('Answer Key');
+  });
+});
