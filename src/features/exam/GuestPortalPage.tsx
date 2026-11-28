@@ -83,7 +83,7 @@ export function GuestPortalPage() {
         method: 'POST',
         body: JSON.stringify({ testId, username: username.trim(), passkey: passkey.trim() }),
       });
-      setAccessToken(res.accessToken);
+      setAccessToken(res.accessToken, { persist: false });
       toast.success('Signed in to Guest Test Portal');
       await loadDashboard();
     } catch (e: any) {
@@ -94,7 +94,7 @@ export function GuestPortalPage() {
   };
 
   const handleSignOut = () => {
-    setAccessToken(null);
+    setAccessToken(null, { sessionOnly: true });
     setDashboard(null);
     setUsername('');
     setPasskey('');

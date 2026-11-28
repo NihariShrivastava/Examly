@@ -17,12 +17,21 @@ export function getAccessToken(): string | null {
   return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY);
 }
 
-export function setAccessToken(token: string | null) {
+export function setAccessToken(
+  token: string | null,
+  options: { persist?: boolean; sessionOnly?: boolean } = {},
+) {
+  const { persist = true, sessionOnly = false } = options;
   if (token) {
-    localStorage.setItem(TOKEN_KEY, token);
+    sessionStorage.setItem(TOKEN_KEY, token);
+    if (persist) {
+      localStorage.setItem(TOKEN_KEY, token);
+    }
   } else {
-    localStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(TOKEN_KEY);
+    if (!sessionOnly) {
+      localStorage.removeItem(TOKEN_KEY);
+    }
   }
 }
 
