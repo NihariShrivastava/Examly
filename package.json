@@ -8,7 +8,7 @@
     "dev:vite": "vite",
     "dev:pages": "wrangler pages dev --proxy 5173 --d1=DB=catalyst-db --r2=BUCKET=catalyst-files -- vite",
     "dev:full": "npm run dev",
-    "build": "tsc -b && vite build",
+    "build": "vite build && tsc -b",
     "preview": "npx wrangler pages dev dist",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "npx wrangler d1 migrations apply catalyst-db --local",
