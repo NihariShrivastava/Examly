@@ -509,7 +509,7 @@ export function ExamPage({ guestTestId }: { guestTestId?: string } = {}) {
       onPaste={(e) => e.preventDefault()}
     >
       {/* Top Exam Bar */}
-      <header className="h-16 px-4 md:px-6 border-b border-[var(--color-border)] bg-[var(--color-surface)] flex items-center justify-between gap-4 sticky top-0 z-30">
+      <header className="min-h-16 py-2 px-3 sm:px-6 border-b border-[var(--color-border)] bg-[var(--color-surface)] flex flex-wrap items-center justify-between gap-2 sm:gap-4 sticky top-0 z-30">
         <div className="flex items-center gap-3 min-w-0">
           <h1 className="font-bold text-sm md:text-base truncate">{testMeta?.title}</h1>
           <span
@@ -589,7 +589,7 @@ export function ExamPage({ guestTestId }: { guestTestId?: string } = {}) {
       )}
 
       {/* Main Split Body */}
-      <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
+      <div className="flex-1 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
         {/* Question Workspace */}
         <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
           {currentQuestion && (

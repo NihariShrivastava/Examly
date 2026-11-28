@@ -136,6 +136,7 @@ export function FeesPage() {
         />
       ) : (
         <Card className="overflow-hidden p-0">
+          <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)]">
               <tr>
@@ -189,6 +190,7 @@ export function FeesPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </Card>
       )}
 

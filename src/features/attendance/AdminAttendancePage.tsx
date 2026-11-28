@@ -221,6 +221,7 @@ export function AdminAttendancePage() {
         <EmptyState icon={<Users className="h-8 w-8" />} title="No students" description="Add students to this batch first" />
       ) : (
         <Card className="overflow-hidden p-0">
+          <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-[var(--bg-elevated)] border-b border-[var(--border-subtle)]">
               <tr>
@@ -281,6 +282,7 @@ export function AdminAttendancePage() {
               })}
             </tbody>
           </table>
+          </div>
         </Card>
       )}
     </div>

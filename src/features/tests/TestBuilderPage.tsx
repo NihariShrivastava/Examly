@@ -764,7 +764,7 @@ export function TestBuilderPage() {
   return (
     <div className="min-h-screen -m-4 sm:-m-6 lg:-m-8 bg-[var(--bg-canvas)] pb-20">
       {/* Top Google-Forms-style Header Bar */}
-      <header className="sticky top-0 z-20 h-14 px-4 sm:px-6 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-20 min-h-14 py-2 px-3 sm:px-6 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -786,12 +786,12 @@ export function TestBuilderPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <Button variant="secondary" size="sm" onClick={() => setDocxOpen(true)}>
-            <Upload className="h-4 w-4" /> Import .docx
+            <Upload className="h-4 w-4" /> <span className="hidden sm:inline">Import .docx</span>
           </Button>
           <Button variant="secondary" size="sm" onClick={() => setPreviewOpen(true)}>
-            <Eye className="h-4 w-4" /> Preview
+            <Eye className="h-4 w-4" /> <span className="hidden sm:inline">Preview</span>
           </Button>
           <Button variant="secondary" size="sm" loading={saveMetaMutation.isPending} onClick={() => saveMetaMutation.mutate()}>
             <Save className="h-4 w-4" /> Save
@@ -1050,6 +1050,16 @@ export function TestBuilderPage() {
             <FolderPlus className="h-5 w-5" />
           </button>
         </div>
+      </div>
+
+      {/* Mobile Floating Action Bar */}
+      <div className="sm:hidden fixed bottom-4 right-4 z-30 flex items-center gap-2 surface-card p-1.5 shadow-lg">
+        <Button size="sm" variant="gradient" onClick={() => addQuestionMutation.mutate({})}>
+          <Plus className="h-4 w-4" /> Question
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => setDocxOpen(true)} title="Import">
+          <Upload className="h-4 w-4" />
+        </Button>
       </div>
 
       {/* Import .docx / .pdf into current test Modal */}
