@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, asc, desc, eq, inArray, like, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import {
   options,
   questionBank,
@@ -59,7 +59,7 @@ questionBankRoutes.get('/', async (c) => {
   }
   if (search) {
     const q = `%${search}%`;
-    conds.push(or(like(questionBank.promptHtml, q), like(questionBank.topic, q), like(questionBank.subtopic, q)));
+    conds.push(or(ilike(questionBank.promptHtml, q), ilike(questionBank.topic, q), ilike(questionBank.subtopic, q)));
   }
 
   const where = conds.length > 0 ? and(...conds) : undefined;
@@ -223,37 +223,35 @@ testRoutes.post('/', async (c) => {
   const defaultSecId = generateId('sec');
   const d = parsed.data;
 
-  await db.transaction(async (tx) => {
-    await tx.insert(tests).values({
-      id: testId,
-      title: d.title,
-      description: d.description,
-      instructions: d.instructions,
-      category: d.category,
-      durationMinutes: d.durationMinutes,
-      totalMarks: 0,
-      cutoffMarks: d.cutoffMarks ?? null,
-      status: 'draft',
-      windowStart: d.windowStart,
-      windowEnd: d.windowEnd,
-      shuffleQuestions: d.shuffleQuestions,
-      shuffleOptions: d.shuffleOptions,
-      singleAttempt: d.singleAttempt,
-      showResultMode: d.showResultMode,
-      showSolutions: d.showSolutions,
-      resultsPublished: d.showResultMode === 'immediate',
-      tabSwitchLimit: d.tabSwitchLimit,
-      autoSubmitOnTabLimit: d.autoSubmitOnTabLimit,
-      createdBy: actor.id,
-    });
-    await tx.insert(sections).values({
-      id: defaultSecId,
-      testId,
-      title: d.category === 'Full Mock' ? 'VARC' : 'Section 1',
-      description: '',
-      timeLimitMinutes: null,
-      sortOrder: 0,
-    });
+  await db.insert(tests).values({
+    id: testId,
+    title: d.title,
+    description: d.description,
+    instructions: d.instructions,
+    category: d.category,
+    durationMinutes: d.durationMinutes,
+    totalMarks: 0,
+    cutoffMarks: d.cutoffMarks ?? null,
+    status: 'draft',
+    windowStart: d.windowStart,
+    windowEnd: d.windowEnd,
+    shuffleQuestions: d.shuffleQuestions,
+    shuffleOptions: d.shuffleOptions,
+    singleAttempt: d.singleAttempt,
+    showResultMode: d.showResultMode,
+    showSolutions: d.showSolutions,
+    resultsPublished: d.showResultMode === 'immediate',
+    tabSwitchLimit: d.tabSwitchLimit,
+    autoSubmitOnTabLimit: d.autoSubmitOnTabLimit,
+    createdBy: actor.id,
+  });
+  await db.insert(sections).values({
+    id: defaultSecId,
+    testId,
+    title: d.category === 'Full Mock' ? 'VARC' : 'Section 1',
+    description: '',
+    timeLimitMinutes: null,
+    sortOrder: 0,
   });
 
   await writeAuditLog(db, {

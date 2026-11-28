@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, desc, eq, isNull, like, or } from 'drizzle-orm';
+import { and, desc, eq, ilike, isNull, or } from 'drizzle-orm';
 import { batches, studentProfiles, studyMaterials, users } from '../../../db/schema.ts';
 import { createMaterialSchema } from '../../../shared/schemas.ts';
 import { writeAuditLog } from '../lib/audit.ts';
@@ -27,9 +27,9 @@ materialRoutes.get('/', async (c) => {
     const q = `%${search}%`;
     conds.push(
       or(
-        like(studyMaterials.title, q),
-        like(studyMaterials.topic, q),
-        like(studyMaterials.description, q),
+        ilike(studyMaterials.title, q),
+        ilike(studyMaterials.topic, q),
+        ilike(studyMaterials.description, q),
       )!,
     );
   }

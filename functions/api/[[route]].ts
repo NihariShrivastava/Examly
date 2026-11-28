@@ -1,9 +1,7 @@
-import { drizzle } from 'drizzle-orm/postgres-js';
-import postgres from 'postgres';
 import { Hono } from 'hono';
 import { handle } from 'hono/cloudflare-pages';
-import * as schema from '../../db/schema.ts';
 import { apiError } from './lib/http.ts';
+import { createSupabaseDrizzle } from './lib/supabaseDb.ts';
 import { adminResultsRoutes, analyticsRoutes } from './routes/analytics.ts';
 import { attemptRoutes, studentTestRoutes } from './routes/attempts.ts';
 import { attendanceRoutes } from './routes/attendance.ts';
@@ -22,35 +20,19 @@ import type { AppEnv } from './types.ts';
 export const app = new Hono<AppEnv>().basePath('/api');
 
 app.use('*', async (c, next) => {
-  const dbUrl = c.env.DATABASE_URL;
-  if (!dbUrl) {
+  if (!c.env.SUPABASE_URL || !(c.env.SUPABASE_SERVICE_ROLE_KEY || c.env.SUPABASE_ANON_KEY)) {
     return apiError(
       c,
       500,
       'DATABASE_UNCONFIGURED',
-      'DATABASE_URL (Supabase PostgreSQL connection string) is not configured.',
+      'SUPABASE_URL and SUPABASE_ANON_KEY are not configured.',
     );
   }
 
-  const client = postgres(dbUrl, {
-    prepare: false,
-    max: 1,
-    idle_timeout: 20,
-    connect_timeout: 15,
-  });
-  const db = drizzle(client, { schema });
+  const db = createSupabaseDrizzle(c.env);
   c.set('db', db);
   c.set('user', null);
-  try {
-    await next();
-  } finally {
-    const closePromise = client.end({ timeout: 2 }).catch(() => {});
-    if (c.executionCtx && typeof c.executionCtx.waitUntil === 'function') {
-      c.executionCtx.waitUntil(closePromise);
-    } else {
-      await closePromise;
-    }
-  }
+  await next();
 });
 
 app.get('/health', (c) => {

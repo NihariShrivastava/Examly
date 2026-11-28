@@ -6,10 +6,11 @@ function getBucketName(env: Env): string {
 }
 
 function getSupabaseClient(env: Env) {
-  if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
+  const key = env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_ANON_KEY;
+  if (!env.SUPABASE_URL || !key) {
     return null;
   }
-  return createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
+  return createClient(env.SUPABASE_URL, key, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }

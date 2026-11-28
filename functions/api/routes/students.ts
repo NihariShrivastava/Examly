@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, asc, eq, like, or, sql } from 'drizzle-orm';
+import { and, asc, eq, ilike, or, sql } from 'drizzle-orm';
 import { batches, studentProfiles, users } from '../../../db/schema.ts';
 import {
   createStudentSchema,
@@ -37,10 +37,10 @@ studentRoutes.get('/', async (c) => {
     const q = `%${search}%`;
     conditions.push(
       or(
-        like(users.fullName, q),
-        like(users.username, q),
-        like(users.email, q),
-        like(studentProfiles.phone, q),
+        ilike(users.fullName, q),
+        ilike(users.username, q),
+        ilike(users.email, q),
+        ilike(studentProfiles.phone, q),
       )!,
     );
   }
@@ -182,32 +182,30 @@ studentRoutes.post('/', async (c) => {
   const { hashHex, saltHex } = await hashPassword(data.password);
   const parentAccessToken = generateToken(16);
 
-  await db.transaction(async (tx) => {
-    await tx.insert(users).values({
-      id,
-      username: normalizedUsername,
-      email: data.email || null,
-      fullName: data.fullName,
-      role: 'STUDENT',
-      passwordHash: hashHex,
-      passwordSalt: saltHex,
-      avatarKey: data.avatarKey ?? null,
-      status: data.status,
-      mustChangePassword: data.mustChangePassword,
-      parentAccessToken,
-    });
-    await tx.insert(studentProfiles).values({
-      userId: id,
-      batchId: data.batchId,
-      phone: data.phone ?? '',
-      parentName: data.parentName ?? '',
-      parentPhone: data.parentPhone ?? '',
-      dob: data.dob ?? '',
-      address: data.address ?? '',
-      targetPercentile: data.targetPercentile ?? null,
-      targetCollege: data.targetCollege ?? '',
-      enrollmentDate: data.enrollmentDate,
-    });
+  await db.insert(users).values({
+    id,
+    username: normalizedUsername,
+    email: data.email || null,
+    fullName: data.fullName,
+    role: 'STUDENT',
+    passwordHash: hashHex,
+    passwordSalt: saltHex,
+    avatarKey: data.avatarKey ?? null,
+    status: data.status,
+    mustChangePassword: data.mustChangePassword,
+    parentAccessToken,
+  });
+  await db.insert(studentProfiles).values({
+    userId: id,
+    batchId: data.batchId,
+    phone: data.phone ?? '',
+    parentName: data.parentName ?? '',
+    parentPhone: data.parentPhone ?? '',
+    dob: data.dob ?? '',
+    address: data.address ?? '',
+    targetPercentile: data.targetPercentile ?? null,
+    targetCollege: data.targetCollege ?? '',
+    enrollmentDate: data.enrollmentDate,
   });
 
   await writeAuditLog(db, {
@@ -249,37 +247,35 @@ studentRoutes.patch('/:id', async (c) => {
   }
 
   const now = new Date().toISOString();
-  await db.transaction(async (tx) => {
-    await tx
-      .update(users)
-      .set({
-        fullName: d.fullName ?? existing.fullName,
-        username: d.username ? d.username.toLowerCase() : existing.username,
-        email: d.email !== undefined ? d.email || null : existing.email,
-        status: d.status ?? existing.status,
-        avatarKey: d.avatarKey !== undefined ? d.avatarKey : existing.avatarKey,
-        mustChangePassword: d.mustChangePassword ?? existing.mustChangePassword,
-        updatedAt: now,
-      })
-      .where(eq(users.id, id));
-    await tx
-      .update(studentProfiles)
-      .set({
-        batchId: d.batchId !== undefined ? d.batchId : existingProfile?.batchId ?? null,
-        phone: d.phone !== undefined ? d.phone : existingProfile?.phone ?? '',
-        parentName: d.parentName !== undefined ? d.parentName : existingProfile?.parentName ?? '',
-        parentPhone: d.parentPhone !== undefined ? d.parentPhone : existingProfile?.parentPhone ?? '',
-        dob: d.dob !== undefined ? d.dob : existingProfile?.dob ?? '',
-        address: d.address !== undefined ? d.address : existingProfile?.address ?? '',
-        targetPercentile:
-          d.targetPercentile !== undefined
-            ? d.targetPercentile
-            : existingProfile?.targetPercentile ?? null,
-        targetCollege: d.targetCollege !== undefined ? d.targetCollege : existingProfile?.targetCollege ?? '',
-        enrollmentDate: d.enrollmentDate ?? existingProfile?.enrollmentDate ?? now.slice(0, 10),
-      })
-      .where(eq(studentProfiles.userId, id));
-  });
+  await db
+    .update(users)
+    .set({
+      fullName: d.fullName ?? existing.fullName,
+      username: d.username ? d.username.toLowerCase() : existing.username,
+      email: d.email !== undefined ? d.email || null : existing.email,
+      status: d.status ?? existing.status,
+      avatarKey: d.avatarKey !== undefined ? d.avatarKey : existing.avatarKey,
+      mustChangePassword: d.mustChangePassword ?? existing.mustChangePassword,
+      updatedAt: now,
+    })
+    .where(eq(users.id, id));
+  await db
+    .update(studentProfiles)
+    .set({
+      batchId: d.batchId !== undefined ? d.batchId : existingProfile?.batchId ?? null,
+      phone: d.phone !== undefined ? d.phone : existingProfile?.phone ?? '',
+      parentName: d.parentName !== undefined ? d.parentName : existingProfile?.parentName ?? '',
+      parentPhone: d.parentPhone !== undefined ? d.parentPhone : existingProfile?.parentPhone ?? '',
+      dob: d.dob !== undefined ? d.dob : existingProfile?.dob ?? '',
+      address: d.address !== undefined ? d.address : existingProfile?.address ?? '',
+      targetPercentile:
+        d.targetPercentile !== undefined
+          ? d.targetPercentile
+          : existingProfile?.targetPercentile ?? null,
+      targetCollege: d.targetCollege !== undefined ? d.targetCollege : existingProfile?.targetCollege ?? '',
+      enrollmentDate: d.enrollmentDate ?? existingProfile?.enrollmentDate ?? now.slice(0, 10),
+    })
+    .where(eq(studentProfiles.userId, id));
 
   await writeAuditLog(db, {
     actorId: c.get('user')!.id,
@@ -390,31 +386,29 @@ studentRoutes.post('/import', async (c) => {
     const parentToken = generateToken(16);
     const pctNum = row.targetPercentile !== null && row.targetPercentile !== '' ? Number(row.targetPercentile) : null;
 
-    await db.transaction(async (tx) => {
-      await tx.insert(users).values({
-        id,
-        username: uname,
-        email: row.email || null,
-        fullName: row.fullName,
-        role: 'STUDENT',
-        passwordHash: hashHex,
-        passwordSalt: saltHex,
-        status: 'active',
-        mustChangePassword: true,
-        parentAccessToken: parentToken,
-      });
-      await tx.insert(studentProfiles).values({
-        userId: id,
-        batchId,
-        phone: row.phone ?? '',
-        parentName: row.parentName ?? '',
-        parentPhone: row.parentPhone ?? '',
-        dob: row.dob ?? '',
-        address: row.address ?? '',
-        targetPercentile: pctNum !== null && !Number.isNaN(pctNum) ? pctNum : null,
-        targetCollege: row.targetCollege ?? '',
-        enrollmentDate: row.enrollmentDate || new Date().toISOString().slice(0, 10),
-      });
+    await db.insert(users).values({
+      id,
+      username: uname,
+      email: row.email || null,
+      fullName: row.fullName,
+      role: 'STUDENT',
+      passwordHash: hashHex,
+      passwordSalt: saltHex,
+      status: 'active',
+      mustChangePassword: true,
+      parentAccessToken: parentToken,
+    });
+    await db.insert(studentProfiles).values({
+      userId: id,
+      batchId,
+      phone: row.phone ?? '',
+      parentName: row.parentName ?? '',
+      parentPhone: row.parentPhone ?? '',
+      dob: row.dob ?? '',
+      address: row.address ?? '',
+      targetPercentile: pctNum !== null && !Number.isNaN(pctNum) ? pctNum : null,
+      targetCollege: row.targetCollege ?? '',
+      enrollmentDate: row.enrollmentDate || new Date().toISOString().slice(0, 10),
     });
 
     usedUsernames.add(uname);

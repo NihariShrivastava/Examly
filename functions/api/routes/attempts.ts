@@ -386,29 +386,27 @@ attemptRoutes.post('/start', async (c) => {
   const attemptId = generateId('att');
   const sessionToken = generateToken(16);
 
-  await db.transaction(async (tx) => {
-    await tx.insert(attempts).values({
-      id: attemptId,
-      testId,
-      studentId: user.id,
-      sessionToken,
-      status: 'in_progress',
-      startedAt: nowIso,
-    });
-    await tx.insert(attemptLiveState).values({
-      attemptId,
-      testId,
-      studentId: user.id,
-      questionIndex: 0,
-      answeredCount: 0,
-      markedCount: 0,
-      lastHeartbeatAt: nowIso,
-      visibleState: 'visible',
-      tabSwitchCount: 0,
-      fullscreenExitCount: 0,
-      warningsCount: 0,
-      updatedAt: nowIso,
-    });
+  await db.insert(attempts).values({
+    id: attemptId,
+    testId,
+    studentId: user.id,
+    sessionToken,
+    status: 'in_progress',
+    startedAt: nowIso,
+  });
+  await db.insert(attemptLiveState).values({
+    attemptId,
+    testId,
+    studentId: user.id,
+    questionIndex: 0,
+    answeredCount: 0,
+    markedCount: 0,
+    lastHeartbeatAt: nowIso,
+    visibleState: 'visible',
+    tabSwitchCount: 0,
+    fullscreenExitCount: 0,
+    warningsCount: 0,
+    updatedAt: nowIso,
   });
 
   return c.json({ attemptId, sessionToken }, 201);

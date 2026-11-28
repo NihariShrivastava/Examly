@@ -292,36 +292,34 @@ guestRoutes.post('/invites', authenticate, requireRole('ADMIN'), async (c) => {
   const inviteId = generateId('gst');
   const assignId = generateId('asg');
 
-  await db.transaction(async (tx) => {
-    await tx.insert(users).values({
-      id: guestUserId,
-      username,
-      email: null,
-      fullName: guestName,
-      role: 'STUDENT',
-      passwordHash: hashHex,
-      passwordSalt: saltHex,
-      status: 'active',
-      isGuest: true,
-      mustChangePassword: false,
-    });
-    await tx.insert(testAssignments).values({
-      id: assignId,
-      testId,
-      studentId: guestUserId,
-      batchId: null,
-      assignedBy: actor.id,
-    });
-    await tx.insert(guestTestInvites).values({
-      id: inviteId,
-      testId,
-      guestUserId,
-      guestName,
-      username,
-      passkey,
-      resultReleased: false,
-      createdBy: actor.id,
-    });
+  await db.insert(users).values({
+    id: guestUserId,
+    username,
+    email: null,
+    fullName: guestName,
+    role: 'STUDENT',
+    passwordHash: hashHex,
+    passwordSalt: saltHex,
+    status: 'active',
+    isGuest: true,
+    mustChangePassword: false,
+  });
+  await db.insert(testAssignments).values({
+    id: assignId,
+    testId,
+    studentId: guestUserId,
+    batchId: null,
+    assignedBy: actor.id,
+  });
+  await db.insert(guestTestInvites).values({
+    id: inviteId,
+    testId,
+    guestUserId,
+    guestName,
+    username,
+    passkey,
+    resultReleased: false,
+    createdBy: actor.id,
   });
 
   await writeAuditLog(db, {
