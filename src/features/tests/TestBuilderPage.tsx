@@ -44,6 +44,9 @@ function GoogleFormQuestionCard({
   isActive,
   onActivate,
   onSave,
+  onMoveSection,
+  isSelected,
+  onToggleSelect,
   onDuplicate,
   onDelete,
   saving,
@@ -54,6 +57,9 @@ function GoogleFormQuestionCard({
   isActive: boolean;
   onActivate: () => void;
   onSave: (payload: any) => void;
+  onMoveSection: (sectionId: string) => void;
+  isSelected: boolean;
+  onToggleSelect: () => void;
   onDuplicate: () => void;
   onDelete: () => void;
   saving: boolean;
@@ -172,8 +178,18 @@ function GoogleFormQuestionCard({
         onClick={onActivate}
         className="surface-card p-5 cursor-pointer hover:border-[var(--brand-primary)]/50 transition-all space-y-3"
       >
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
+            {sections.length > 1 && (
+              <input
+                type="checkbox"
+                checked={isSelected}
+                onChange={onToggleSelect}
+                onClick={(e) => e.stopPropagation()}
+                title="Select to bulk move between sections"
+                className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--brand-primary)] cursor-pointer"
+              />
+            )}
             <button
               type="button"
               {...attributes}
@@ -196,11 +212,33 @@ function GoogleFormQuestionCard({
             )}
             {question.topic && <Badge tone="info">{question.topic}</Badge>}
           </div>
-          <span className="text-xs font-mono tabular-nums">
-            <span className="text-emerald-500">+{question.positiveMarks}</span>
-            {' / '}
-            <span className="text-rose-500">-{question.negativeMarks}</span>
-          </span>
+          <div className="flex items-center gap-2">
+            {sections.length > 1 && (
+              <select
+                value={question.sectionId}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => {
+                  e.stopPropagation();
+                  if (e.target.value !== question.sectionId) {
+                    onMoveSection(e.target.value);
+                  }
+                }}
+                title="Move question to another section"
+                className="h-7 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-2 text-[11px] cursor-pointer"
+              >
+                {sections.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title}
+                  </option>
+                ))}
+              </select>
+            )}
+            <span className="text-xs font-mono tabular-nums">
+              <span className="text-emerald-500">+{question.positiveMarks}</span>
+              {' / '}
+              <span className="text-rose-500">-{question.negativeMarks}</span>
+            </span>
+          </div>
         </div>
 
         <div className="text-sm text-[var(--text-primary)] pl-6">
@@ -257,7 +295,14 @@ function GoogleFormQuestionCard({
         <div className="flex items-center gap-2">
           <select
             value={sectionId}
-            onChange={(e) => setSectionId(e.target.value)}
+            onChange={(e) => {
+              const nextSec = e.target.value;
+              setSectionId(nextSec);
+              if (nextSec !== question.sectionId) {
+                onMoveSection(nextSec);
+              }
+            }}
+            title="Move question to section"
             className="h-9 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-2.5 text-xs"
           >
             {sections.map((s) => (
@@ -484,6 +529,8 @@ export function TestBuilderPage() {
   const [linkedPassageHtml, setLinkedPassageHtml] = useState('');
   const [linkedCount, setLinkedCount] = useState(4);
   const [linkedType, setLinkedType] = useState<'mcq_single' | 'mcq_multi' | 'tita'>('mcq_single');
+  const [selectedQids, setSelectedQids] = useState<string[]>([]);
+  const [bulkTargetSectionId, setBulkTargetSectionId] = useState<string>('');
 
   // Header Metadata
   const [title, setTitle] = useState('');
@@ -702,6 +749,25 @@ export function TestBuilderPage() {
       qc.invalidateQueries({ queryKey: queryKeys.tests.detail(testId) });
     },
     onError: (e: any) => toast.error(e.message || 'Failed to save question'),
+  });
+
+  const moveQuestionsSectionMutation = useMutation({
+    mutationFn: async ({ qids, targetSectionId }: { qids: string[]; targetSectionId: string }) => {
+      for (const qid of qids) {
+        await apiFetch(`/api/tests/${testId}/questions/${qid}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ sectionId: targetSectionId }),
+        });
+      }
+      return { count: qids.length, targetSectionId };
+    },
+    onSuccess: ({ count, targetSectionId }) => {
+      const secName = sections.find((s) => s.id === targetSectionId)?.title || 'section';
+      toast.success(`Moved ${count} question${count > 1 ? 's' : ''} to ${secName}`);
+      setSelectedQids([]);
+      qc.invalidateQueries({ queryKey: queryKeys.tests.detail(testId) });
+    },
+    onError: (e: any) => toast.error(e.message || 'Failed to move question(s)'),
   });
 
   const deleteQuestionMutation = useMutation({
@@ -1097,6 +1163,48 @@ export function TestBuilderPage() {
             </div>
           )}
 
+          {/* Bulk Move Questions Bar */}
+          {sections.length > 1 && selectedQids.length > 0 && (
+            <div className="surface-card p-3 flex flex-wrap items-center justify-between gap-3 border border-[var(--brand-primary)]/40 bg-[var(--brand-soft)]/30">
+              <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-primary)]">
+                <span className="font-bold text-[var(--brand-primary)]">{selectedQids.length}</span>
+                <span>question{selectedQids.length > 1 ? 's' : ''} selected</span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedQids([])}
+                  className="text-[var(--text-muted)] hover:text-[var(--text-primary)] underline ml-1"
+                >
+                  Clear
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <select
+                  value={bulkTargetSectionId || sections[0]?.id || ''}
+                  onChange={(e) => setBulkTargetSectionId(e.target.value)}
+                  className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-2 text-xs"
+                >
+                  {sections.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      Move to: {s.title}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  size="sm"
+                  variant="gradient"
+                  loading={moveQuestionsSectionMutation.isPending}
+                  onClick={() => {
+                    const target = bulkTargetSectionId || sections[0]?.id;
+                    if (!target) return;
+                    moveQuestionsSectionMutation.mutate({ qids: selectedQids, targetSectionId: target });
+                  }}
+                >
+                  Move Selected
+                </Button>
+              </div>
+            </div>
+          )}
+
           {/* Google Forms Question Cards */}
           {(() => {
             const displayedQuestions =
@@ -1143,6 +1251,15 @@ export function TestBuilderPage() {
                           onActivate={() => setActiveQuestionId(q.id)}
                           saving={updateQuestionMutation.isPending}
                           onSave={(payload) => updateQuestionMutation.mutate({ qid: q.id, payload })}
+                          onMoveSection={(targetSectionId) =>
+                            moveQuestionsSectionMutation.mutate({ qids: [q.id], targetSectionId })
+                          }
+                          isSelected={selectedQids.includes(q.id)}
+                          onToggleSelect={() =>
+                            setSelectedQids((prev) =>
+                              prev.includes(q.id) ? prev.filter((id) => id !== q.id) : [...prev, q.id]
+                            )
+                          }
                           onDuplicate={() =>
                             addQuestionMutation.mutate({
                               sectionId: q.sectionId,
