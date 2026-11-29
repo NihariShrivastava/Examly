@@ -14,7 +14,7 @@ import { CSS } from '@dnd-kit/utilities';
 import {
   Plus, GripVertical, Trash2, Eye, Save, ArrowLeft, CheckCircle2,
   Copy, Upload, Clock, Calendar, SlidersHorizontal, KeyRound, X,
-  FolderPlus,
+  FolderPlus, Link2,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { queryKeys } from '../../lib/queryKeys';
@@ -142,6 +142,7 @@ function GoogleFormQuestionCard({
       sectionId,
       type,
       promptHtml: promptHtml || '<p>Untitled Question</p>',
+      passageGroupId: hasPassage ? (question.passageGroupId || null) : null,
       passageContent: hasPassage ? passageContent : null,
       positiveMarks: Number(positiveMarks),
       negativeMarks: Number(negativeMarks),
@@ -187,6 +188,12 @@ function GoogleFormQuestionCard({
               Q{index + 1}
             </span>
             <Badge tone="neutral">{typeLabel}</Badge>
+            {(question.passageGroupId || question.passageContent) && (
+              <Badge tone="info">
+                <Link2 className="h-3 w-3 mr-1 inline" />
+                Linked Set
+              </Badge>
+            )}
             {question.topic && <Badge tone="info">{question.topic}</Badge>}
           </div>
           <span className="text-xs font-mono tabular-nums">
@@ -468,10 +475,15 @@ export function TestBuilderPage() {
 
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
   const [activeSectionId, setActiveSectionId] = useState<string>('');
+  const [sectionFilterMode, setSectionFilterMode] = useState<'active' | 'all'>('active');
   const [previewOpen, setPreviewOpen] = useState(false);
   const [docxOpen, setDocxOpen] = useState(false);
   const [docxFile, setDocxFile] = useState<File | null>(null);
   const [importingDocx, setImportingDocx] = useState(false);
+  const [linkedModalOpen, setLinkedModalOpen] = useState(false);
+  const [linkedPassageHtml, setLinkedPassageHtml] = useState('');
+  const [linkedCount, setLinkedCount] = useState(4);
+  const [linkedType, setLinkedType] = useState<'mcq_single' | 'mcq_multi' | 'tita'>('mcq_single');
 
   // Header Metadata
   const [title, setTitle] = useState('');
@@ -609,6 +621,7 @@ export function TestBuilderPage() {
           sectionId: preset?.sectionId || targetSec,
           type: qType,
           promptHtml: preset?.promptHtml || '<p>Untitled Question</p>',
+          passageGroupId: preset?.passageGroupId ?? null,
           passageContent: preset?.passageContent ?? null,
           positiveMarks: preset?.positiveMarks ?? rangePos,
           negativeMarks: preset?.negativeMarks ?? rangeNeg,
@@ -626,6 +639,56 @@ export function TestBuilderPage() {
       setActiveQuestionId(res.id);
     },
     onError: (e: any) => toast.error(e.message || 'Failed to add question'),
+  });
+
+  const createLinkedSetMutation = useMutation({
+    mutationFn: async () => {
+      const targetSec = activeSectionId || sections[0]?.id;
+      if (!targetSec) throw new Error('Create a section first');
+      if (!linkedPassageHtml.trim()) throw new Error('Enter the shared passage or case study');
+      const count = Math.max(2, Math.min(10, Number(linkedCount) || 2));
+      const groupId = `grp_${Date.now()}`;
+      const isObj = linkedType !== 'tita';
+      const defaultOpts = isObj
+        ? ['A', 'B', 'C', 'D'].map((label, idx) => ({
+            label,
+            contentHtml: `<p>Option ${label}</p>`,
+            isCorrect: label === 'A',
+            sortOrder: idx,
+          }))
+        : [];
+      let firstId = '';
+      for (let i = 0; i < count; i++) {
+        const res = await apiFetch<{ id: string }>(`/api/tests/${testId}/questions`, {
+          method: 'POST',
+          body: JSON.stringify({
+            sectionId: targetSec,
+            type: linkedType,
+            promptHtml: `<p>Linked Question ${i + 1}</p>`,
+            passageGroupId: groupId,
+            passageContent: linkedPassageHtml,
+            positiveMarks: rangePos,
+            negativeMarks: rangeNeg,
+            correctAnswerJson: JSON.stringify(isObj ? 'A' : ''),
+            explanationHtml: '',
+            topic: 'Linked Set',
+            difficulty: 'medium',
+            sortOrder: questions.length + i,
+            options: defaultOpts,
+          }),
+        });
+        if (i === 0) firstId = res.id;
+      }
+      return { firstId, count };
+    },
+    onSuccess: ({ firstId, count }) => {
+      qc.invalidateQueries({ queryKey: queryKeys.tests.detail(testId) });
+      setLinkedModalOpen(false);
+      setLinkedPassageHtml('');
+      if (firstId) setActiveQuestionId(firstId);
+      toast.success(`Added ${count} linked questions`);
+    },
+    onError: (e: any) => toast.error(e.message || 'Failed to create linked questions'),
   });
 
   const updateQuestionMutation = useMutation({
@@ -962,62 +1025,154 @@ export function TestBuilderPage() {
             </div>
           </div>
 
-          {/* Google Forms Question Cards */}
-          {questions.length === 0 ? (
-            <div className="surface-card p-12 text-center space-y-4">
-              <p className="text-sm text-[var(--text-secondary)]">
-                Your form has no questions yet. Add a question manually or import from a <code>.docx</code> file.
-              </p>
-              <div className="flex items-center justify-center gap-3">
-                <Button variant="gradient" onClick={() => addQuestionMutation.mutate({})}>
-                  <Plus className="h-4 w-4" /> Add Question
+          {/* Section-wise Builder Tabs */}
+          {sections.length > 0 && (
+            <div className="surface-card p-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {sections.map((s) => {
+                  const secCount = questions.filter((q) => q.sectionId === s.id).length;
+                  const isSel = sectionFilterMode === 'active' && activeSectionId === s.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveSectionId(s.id);
+                        setSectionFilterMode('active');
+                      }}
+                      className={cn(
+                        'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 cursor-pointer',
+                        isSel
+                          ? 'bg-[var(--brand-primary)] text-white shadow-sm'
+                          : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      )}
+                    >
+                      <span>{s.title}</span>
+                      <span
+                        className={cn(
+                          'px-1.5 py-0.5 rounded text-[10px] font-bold',
+                          isSel ? 'bg-white/20 text-white' : 'bg-[var(--bg-surface)] text-[var(--text-muted)]'
+                        )}
+                      >
+                        {secCount}
+                      </span>
+                    </button>
+                  );
+                })}
+                {sections.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setSectionFilterMode('all')}
+                    className={cn(
+                      'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer',
+                      sectionFilterMode === 'all'
+                        ? 'bg-[var(--brand-primary)] text-white shadow-sm'
+                        : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    )}
+                  >
+                    All Sections ({questions.length})
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => setLinkedModalOpen(true)}
+                  title="Add a shared passage/case-study with linked questions"
+                >
+                  <Link2 className="h-3.5 w-3.5" /> + Linked Set
                 </Button>
-                <Button variant="secondary" onClick={() => setDocxOpen(true)}>
-                  <Upload className="h-4 w-4" /> Import .docx
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    const name = prompt('New section name (e.g. DILR, QA):');
+                    if (name?.trim()) addSectionMutation.mutate(name.trim());
+                  }}
+                >
+                  <FolderPlus className="h-3.5 w-3.5" /> + Section
                 </Button>
               </div>
             </div>
-          ) : (
-            <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-              <SortableContext items={questions.map((q) => q.id)} strategy={verticalListSortingStrategy}>
-                <div className="space-y-4">
-                  {questions.map((q, idx) => (
-                    <GoogleFormQuestionCard
-                      key={q.id}
-                      question={q}
-                      index={idx}
-                      sections={sections}
-                      isActive={activeQuestionId === q.id}
-                      onActivate={() => setActiveQuestionId(q.id)}
-                      saving={updateQuestionMutation.isPending}
-                      onSave={(payload) => updateQuestionMutation.mutate({ qid: q.id, payload })}
-                      onDuplicate={() =>
-                        addQuestionMutation.mutate({
-                          sectionId: q.sectionId,
-                          type: q.type,
-                          promptHtml: q.promptHtml,
-                          passageContent: q.passageContent,
-                          positiveMarks: q.positiveMarks,
-                          negativeMarks: q.negativeMarks,
-                          correctAnswerJson: q.correctAnswerJson,
-                          explanationHtml: q.explanationHtml,
-                          topic: q.topic,
-                          difficulty: q.difficulty,
-                          options: q.options?.map((o: any, oi: number) => ({
-                            label: o.label,
-                            contentHtml: o.contentHtml,
-                            isCorrect: o.isCorrect,
-                            sortOrder: oi,
-                          })),
-                        })
-                      }
-                      onDelete={() => deleteQuestionMutation.mutate(q.id)}
-                    />
-                  ))}
-                </div>
-              </SortableContext>
-            </DndContext>
           )}
+
+          {/* Google Forms Question Cards */}
+          {(() => {
+            const displayedQuestions =
+              sectionFilterMode === 'all' || !activeSectionId
+                ? questions
+                : questions.filter((q) => q.sectionId === activeSectionId);
+
+            if (displayedQuestions.length === 0) {
+              return (
+                <div className="surface-card p-12 text-center space-y-4">
+                  <p className="text-sm text-[var(--text-secondary)]">
+                    {questions.length === 0
+                      ? <>Your form has no questions yet. Add a question, a linked passage set, or import from a <code>.docx</code> file.</>
+                      : 'This section has no questions yet. Add a question or a linked passage set to this section.'}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-3">
+                    <Button variant="gradient" onClick={() => addQuestionMutation.mutate({})}>
+                      <Plus className="h-4 w-4" /> Add Question
+                    </Button>
+                    <Button variant="secondary" onClick={() => setLinkedModalOpen(true)}>
+                      <Link2 className="h-4 w-4" /> Add Linked Questions
+                    </Button>
+                    <Button variant="secondary" onClick={() => setDocxOpen(true)}>
+                      <Upload className="h-4 w-4" /> Import .docx
+                    </Button>
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                <SortableContext items={displayedQuestions.map((q) => q.id)} strategy={verticalListSortingStrategy}>
+                  <div className="space-y-4">
+                    {displayedQuestions.map((q) => {
+                      const globalIdx = questions.findIndex((item) => item.id === q.id);
+                      return (
+                        <GoogleFormQuestionCard
+                          key={q.id}
+                          question={q}
+                          index={globalIdx >= 0 ? globalIdx : 0}
+                          sections={sections}
+                          isActive={activeQuestionId === q.id}
+                          onActivate={() => setActiveQuestionId(q.id)}
+                          saving={updateQuestionMutation.isPending}
+                          onSave={(payload) => updateQuestionMutation.mutate({ qid: q.id, payload })}
+                          onDuplicate={() =>
+                            addQuestionMutation.mutate({
+                              sectionId: q.sectionId,
+                              type: q.type,
+                              promptHtml: q.promptHtml,
+                              passageGroupId: q.passageGroupId,
+                              passageContent: q.passageContent,
+                              positiveMarks: q.positiveMarks,
+                              negativeMarks: q.negativeMarks,
+                              correctAnswerJson: q.correctAnswerJson,
+                              explanationHtml: q.explanationHtml,
+                              topic: q.topic,
+                              difficulty: q.difficulty,
+                              options: q.options?.map((o: any, oi: number) => ({
+                                label: o.label,
+                                contentHtml: o.contentHtml,
+                                isCorrect: o.isCorrect,
+                                sortOrder: oi,
+                              })),
+                            })
+                          }
+                          onDelete={() => deleteQuestionMutation.mutate(q.id)}
+                        />
+                      );
+                    })}
+                  </div>
+                </SortableContext>
+              </DndContext>
+            );
+          })()}
         </div>
 
         {/* Sticky Google Forms Floating Right Toolbar */}
@@ -1029,6 +1184,14 @@ export function TestBuilderPage() {
             className="h-10 w-10 rounded-xl flex items-center justify-center hover:bg-[var(--brand-soft)] text-[var(--text-secondary)] hover:text-[var(--brand-primary)] transition-colors cursor-pointer"
           >
             <Plus className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setLinkedModalOpen(true)}
+            title="Add Linked Questions (Shared Passage / Set)"
+            className="h-10 w-10 rounded-xl flex items-center justify-center hover:bg-[var(--brand-soft)] text-[var(--text-secondary)] hover:text-[var(--brand-primary)] transition-colors cursor-pointer"
+          >
+            <Link2 className="h-5 w-5" />
           </button>
           <button
             type="button"
@@ -1056,6 +1219,9 @@ export function TestBuilderPage() {
       <div className="sm:hidden fixed bottom-4 right-4 z-30 flex items-center gap-2 surface-card p-1.5 shadow-lg">
         <Button size="sm" variant="gradient" onClick={() => addQuestionMutation.mutate({})}>
           <Plus className="h-4 w-4" /> Question
+        </Button>
+        <Button size="sm" variant="secondary" onClick={() => setLinkedModalOpen(true)} title="Add Linked Questions">
+          <Link2 className="h-4 w-4" />
         </Button>
         <Button size="sm" variant="secondary" onClick={() => setDocxOpen(true)} title="Import">
           <Upload className="h-4 w-4" />
@@ -1112,6 +1278,72 @@ export function TestBuilderPage() {
               </div>
             ))
           )}
+        </div>
+      </Modal>
+
+      {/* Linked Questions Set Modal */}
+      <Modal
+        open={linkedModalOpen}
+        onClose={() => setLinkedModalOpen(false)}
+        title="Add Linked Questions (Shared Passage / Case Study)"
+        maxWidth="max-w-xl"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-[var(--text-secondary)]">
+            Create a group of questions linked to a common Reading Comprehension passage, Data Interpretation chart/table, or case study in the selected section.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-medium text-[var(--text-secondary)] block mb-1">
+                Number of Linked Questions
+              </label>
+              <Input
+                type="number"
+                min={2}
+                max={10}
+                value={linkedCount}
+                onChange={(e) => setLinkedCount(Number(e.target.value))}
+              />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-[var(--text-secondary)] block mb-1">
+                Question Type
+              </label>
+              <select
+                value={linkedType}
+                onChange={(e) => setLinkedType(e.target.value as any)}
+                className="w-full h-10 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] px-3 text-sm"
+              >
+                <option value="mcq_single">Single Choice MCQ</option>
+                <option value="mcq_multi">Multiple Choice MCQ</option>
+                <option value="tita">TITA (Type In The Answer)</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="text-xs font-medium text-[var(--text-secondary)] block mb-1">
+              Shared Passage / Case Study / Common Data
+            </label>
+            <textarea
+              value={linkedPassageHtml}
+              onChange={(e) => setLinkedPassageHtml(e.target.value)}
+              placeholder="Paste the shared passage, case study, or common prompt here..."
+              rows={6}
+              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] p-3 text-sm focus:outline-none focus:border-[var(--brand-primary)]"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setLinkedModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="gradient"
+              loading={createLinkedSetMutation.isPending}
+              onClick={() => createLinkedSetMutation.mutate()}
+            >
+              <Link2 className="h-4 w-4" /> Create {Math.max(2, Math.min(10, Number(linkedCount) || 2))} Linked Questions
+            </Button>
+          </div>
         </div>
       </Modal>
     </div>

@@ -73,10 +73,12 @@ export function ExamPage({ guestTestId }: { guestTestId?: string } = {}) {
   const [submitModalOpen, setSubmitModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [superseded, setSuperseded] = useState(false);
+  const [disqualified, setDisqualified] = useState(false);
 
   const pendingEventsRef = useRef<any[]>([]);
   const questionStartMsRef = useRef<number>(Date.now());
   const currentIndexRef = useRef(0);
+  const lastSwitchMsRef = useRef(0);
   currentIndexRef.current = currentIndex;
 
   const pushEvent = useCallback((type: string, questionId?: string, metadata?: Record<string, unknown>) => {
@@ -231,7 +233,7 @@ export function ExamPage({ guestTestId }: { guestTestId?: string } = {}) {
   );
 
   const handleSubmit = useCallback(
-    async (auto = false) => {
+    async (auto = false, reason?: 'time_expired' | 'tab_switch_disqualified') => {
       if (!attemptId || submitting) return;
       setSubmitting(true);
       try {
@@ -241,10 +243,14 @@ export function ExamPage({ guestTestId }: { guestTestId?: string } = {}) {
         }
         await apiFetch(`/api/attempts/${attemptId}/submit`, {
           method: 'POST',
-          body: JSON.stringify({ auto }),
+          body: JSON.stringify({ auto, ...(reason ? { reason } : {}) }),
         });
         if (document.fullscreenElement) {
           document.exitFullscreen().catch(() => {});
+        }
+        if (reason === 'tab_switch_disqualified') {
+          setDisqualified(true);
+          return;
         }
         toast.success(auto ? 'Time up! Test auto-submitted.' : 'Test submitted successfully!');
         goAfterFinish(attemptId);
@@ -318,32 +324,61 @@ export function ExamPage({ guestTestId }: { guestTestId?: string } = {}) {
     return () => clearInterval(interval);
   }, [attemptId, sessionToken, superseded, questions, counts, navigate]);
 
-  // Anti-cheat: tab switch & fullscreen exit detection
+  // Anti-cheat: 2 warnings on tab/window switch, auto-submit & disqualify on 3rd switch
   useEffect(() => {
-    if (!noticeAccepted || !attemptId) return;
+    if (!noticeAccepted || !attemptId || disqualified || submitting) return;
+
+    const handleViolation = () => {
+      const now = Date.now();
+      if (now - lastSwitchMsRef.current < 800) return;
+      lastSwitchMsRef.current = now;
+
+      pushEvent('tab_switch', questions[currentIndexRef.current]?.id);
+      setTabWarnings((prev) => {
+        const next = prev + 1;
+        if (next === 1) {
+          toast.warning(
+            'Warning 1/2: Switching tabs or windows is not allowed! One more warning and your test will be auto-submitted.',
+            { duration: 6000 },
+          );
+        } else if (next === 2) {
+          toast.error(
+            'Warning 2/2 (FINAL WARNING): Switching tabs or windows again will auto-submit your test and make you ineligible!',
+            { duration: 8000 },
+          );
+        } else if (next >= 3) {
+          handleSubmit(true, 'tab_switch_disqualified');
+        }
+        return next;
+      });
+    };
 
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        setTabWarnings((w) => w + 1);
-        pushEvent('tab_switch', questions[currentIndexRef.current]?.id);
-        toast.warning('Tab switch detected and logged for proctoring!');
+        handleViolation();
       }
     };
 
+    const onWindowBlur = () => {
+      handleViolation();
+    };
+
     const onFullscreenChange = () => {
-      if (!document.fullscreenElement) {
+      if (!document.fullscreenElement && !disqualified) {
         pushEvent('fullscreen_exit', questions[currentIndexRef.current]?.id);
         toast.warning('Please stay in fullscreen mode during the exam.');
       }
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('blur', onWindowBlur);
     document.addEventListener('fullscreenchange', onFullscreenChange);
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('blur', onWindowBlur);
       document.removeEventListener('fullscreenchange', onFullscreenChange);
     };
-  }, [noticeAccepted, attemptId, questions, pushEvent]);
+  }, [noticeAccepted, attemptId, disqualified, submitting, questions, pushEvent, handleSubmit]);
 
   // Final keepalive flush on page unload
   useEffect(() => {
@@ -447,8 +482,9 @@ export function ExamPage({ guestTestId }: { guestTestId?: string } = {}) {
           <div className="space-y-3 text-sm text-[var(--color-text-secondary)] bg-[var(--color-surface-elevated)] p-5 rounded-2xl border border-[var(--color-border)]">
             <p className="font-semibold text-[var(--color-text-primary)]">Live Monitoring Active:</p>
             <ul className="list-disc pl-5 space-y-1.5">
-              <li>Your connection status, question progress, and tab switches are monitored live by your teacher.</li>
-              <li>Right-click and copy-paste are disabled during the test.</li>
+              <li>Your connection status, question progress, and tab/window switches are monitored live by your teacher.</li>
+              <li><strong>Tab/Window Switching Policy:</strong> You will receive <strong>2 warnings</strong> if you switch tabs or windows. On the 3rd switch, your test will be <strong>auto-submitted</strong> and you will be marked <strong>ineligible</strong>.</li>
+              <li>You can only attempt this test <strong>once</strong>. Right-click and copy-paste are disabled during the test.</li>
               <li>The countdown timer is controlled by the server and will auto-submit when time expires.</li>
               <li>Your answers auto-save automatically; only one active session is allowed per attempt.</li>
             </ul>
@@ -478,6 +514,24 @@ export function ExamPage({ guestTestId }: { guestTestId?: string } = {}) {
       <div className="p-6 space-y-4">
         <Skeleton className="h-16 rounded-xl" />
         <Skeleton className="h-[70vh] rounded-2xl" />
+      </div>
+    );
+  }
+
+  if (disqualified) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6 bg-[var(--color-bg)]">
+        <Card className="max-w-lg w-full p-6 sm:p-8 text-center space-y-4 border-2 border-red-500/50">
+          <AlertTriangle className="h-12 w-12 text-red-500 mx-auto" />
+          <h2 className="text-xl font-bold text-red-500">Test Auto-Submitted — Disqualified</h2>
+          <p className="text-base font-bold text-[var(--color-text-primary)] leading-relaxed">
+            After giving two warnings also you switched the window, so for that reason you are now ineligible to give the test.
+          </p>
+          <p className="text-xs text-[var(--color-text-secondary)]">
+            Your responses up to this point have been submitted automatically.
+          </p>
+          <Button onClick={goBackToList}>Return to {isGuest ? 'Dashboard' : 'Tests'}</Button>
+        </Card>
       </div>
     );
   }
@@ -522,8 +576,8 @@ export function ExamPage({ guestTestId }: { guestTestId?: string } = {}) {
             {liveConnected ? 'Live' : 'Reconnecting'}
           </span>
           {tabWarnings > 0 && (
-            <Badge variant="warning" className="hidden sm:inline-flex">
-              Warnings: {tabWarnings}/{testMeta?.tabSwitchLimit ?? 3}
+            <Badge variant="danger">
+              Warnings: {Math.min(tabWarnings, 2)}/2
             </Badge>
           )}
         </div>
@@ -746,6 +800,9 @@ export function ExamPage({ guestTestId }: { guestTestId?: string } = {}) {
 
           <div className="grid grid-cols-5 gap-2">
             {questions.map((q, idx) => {
+              if (sections.length > 1 && currentQuestion?.sectionId && q.sectionId !== currentQuestion.sectionId) {
+                return null;
+              }
               const st = getPaletteState(q.id);
               return (
                 <button

@@ -368,14 +368,18 @@ attemptRoutes.post('/start', async (c) => {
     return c.json({ attemptId: existingActive.id, sessionToken: newSessionToken });
   }
 
-  if (test.singleAttempt) {
-    const completed = (await db
-      .select({ id: attempts.id })
-      .from(attempts)
-      .where(and(eq(attempts.testId, testId), eq(attempts.studentId, user.id))))[0];
-    if (completed) {
-      return apiError(c, 409, 'ALREADY_ATTEMPTED', 'Only a single attempt is allowed for this test.');
-    }
+  // Strict single-attempt enforcement for all students & guests
+  const completed = (await db
+    .select({ id: attempts.id })
+    .from(attempts)
+    .where(and(eq(attempts.testId, testId), eq(attempts.studentId, user.id))))[0];
+  if (completed) {
+    return apiError(
+      c,
+      409,
+      'ALREADY_ATTEMPTED',
+      'You have already attempted this test. A test can only be taken once.',
+    );
   }
 
   const nowIso = new Date().toISOString();
@@ -710,7 +714,12 @@ attemptRoutes.post('/:id/submit', async (c) => {
   const user = c.get('user')!;
   const db = c.get('db');
   const body = await c.req.json().catch(() => ({}));
-  const finalStatus = body?.auto === true ? 'auto_submitted' : 'submitted';
+  const isDisqualified = body?.reason === 'tab_switch_disqualified';
+  const finalStatus = isDisqualified
+    ? 'force_submitted'
+    : body?.auto === true
+      ? 'auto_submitted'
+      : 'submitted';
 
   const attempt = (await db
     .select()
@@ -718,11 +727,18 @@ attemptRoutes.post('/:id/submit', async (c) => {
     .where(and(eq(attempts.id, attemptId), eq(attempts.studentId, user.id))))[0];
   if (!attempt) return apiError(c, 404, 'NOT_FOUND', 'Attempt not found.');
 
+  if (isDisqualified) {
+    await db
+      .update(attempts)
+      .set({ teacherNote: 'Disqualified: switched tab/window after 2 warnings.' })
+      .where(eq(attempts.id, attemptId));
+  }
+
   await db.insert(attemptEvents).values({
     id: generateId('evt'),
     attemptId,
     type: finalStatus,
-    metadataJson: '{}',
+    metadataJson: JSON.stringify({ reason: body?.reason ?? (body?.auto ? 'time_expired' : 'manual') }),
     createdAt: new Date().toISOString(),
   });
 
