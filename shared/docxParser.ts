@@ -30,8 +30,8 @@ export interface DocxParseResult {
 
 const QUESTION_START_RE = /^(?:Q(?:uestion)?\.?\s*(\d+)[.):]?(?:\s+(.*))?|\(?(\d+)[.):]\s+(.+))$/i;
 const OPTION_LINE_RE = /^\(?([A-F])[).:\]]\s+(.+)$/i;
-const INLINE_OPTIONS_RE = /(?:^|\s)\(?([A-F])[).]\s+/g;
-const ANSWER_RE = /^(?:Answer|Ans|Correct\s*Answer|Key)\s*[:\-]\s*(.+)$/i;
+const INLINE_OPTIONS_RE = /(?:^|\s)\(?([A-F])[).:\]]\s+/g;
+const ANSWER_RE = /^(?:Correct\s*(?:Answer|Option)|Answer|Ans|Key)\s*(?::-|[:.\-–—])\s*(.+)$/i;
 const YOUR_ANSWER_PLACEHOLDER_RE = /^Your\s+Answer\s*[:\-]\s*[_\-.\s]*$/i;
 const MARKS_RE = /^(?:Marks|Positive\s*Marks|\+Marks)\s*:\s*([+-]?\d+(?:\.\d+)?)$/i;
 const NEGATIVE_RE = /^(?:Negative(?:\s*Marks)?|-Marks)\s*:\s*([+-]?\d+(?:\.\d+)?)$/i;
@@ -41,7 +41,7 @@ const DIFFICULTY_RE = /^(?:Difficulty|Level)\s*:\s*(easy|medium|hard)$/i;
 const PASSAGE_RE = /^(?:Passage|Direction|Directions|RC\s*Passage|DILR\s*Set|Set\s*\d+(?:\s*\([^)]+\))?)\s*:\s*(.*)$/i;
 const SECTION_HEADING_RE = /^(?:SECTION|PART)\s+[IVX0-9]+\s*[—–\-:]\s*(.+)$/i;
 const ANSWER_SECTION_RE =
-  /^(?:(?:PART|SECTION)\s+[IVX0-9]+\s*[:\-–—.]?\s*)?(?:(?:QUICK\s+)?ANSWER\s*KEY(?:\s*(?:&|AND|,)\s*(?:DETAILED\s+)?(?:SOLUTIONS?|EXPLANATIONS?))?|(?:DETAILED\s+)?SOLUTIONS?(?:\s*(?:&|AND)\s*(?:ANSWER\s*KEY|EXPLANATIONS?))?|STEP-BY-STEP\s+EXPLANATIONS?|ANSWERS?\s*(?:&|AND)\s*(?:DETAILED\s+)?(?:EXPLANATIONS?|SOLUTIONS?))\s*[:\-–—.]?$/i;
+  /^(?:(?:PART|SECTION)\s+[IVX0-9]+\s*[:\-–—.]?\s*)?(?:(?:QUICK\s+)?ANSWER\s*KEY(?:\s*(?:&|AND|,)\s*(?:DETAILED\s+)?(?:SOLUTIONS?|EXPLANATIONS?))?|(?:HINTS?\s*(?:&|AND)\s*)?(?:DETAILED\s+)?SOLUTIONS?(?:\s*(?:&|AND)\s*(?:ANSWER\s*KEY|EXPLANATIONS?))?|STEP-BY-STEP\s+EXPLANATIONS?|CORRECT\s+ANSWERS?|ANSWERS?(?:\s*(?:&|AND)\s*(?:DETAILED\s+)?(?:EXPLANATIONS?|SOLUTIONS?))?|KEY)\s*[:\-–—.]?$/i;
 const PART_HEADING_RE = /^PART\s+[IVX0-9]+\s*[:\-–—.]\s*.+$/i;
 const ANSWER_SUBHEADING_RE =
   /^(?:Quick\s+Answer\s+Key(?:\s+Reference)?|Step-by-Step\s+Explanations?|Detailed\s+Solutions?|Answer\s+Key|VARC|DILR|LRDI|Quant(?:itative\s+Aptitude)?|Verbal\s+Ability)\s*[:\-–—.]?$/i;
@@ -248,11 +248,30 @@ function applyAnswerAndValidate(q: ParsedDocxQuestion, negativeExplicit: boolean
     if (!rawAns) {
       warnings.push('Missing Answer line (e.g., Answer: B).');
     } else {
-      const cleanedAns = rawAns.replace(/[()[\]]/g, ' ');
-      const tokens = cleanedAns
-        .split(/[,&\s]+/)
-        .map((t) => t.trim().toUpperCase())
-        .filter(Boolean);
+      const optionLabels = new Set(q.options.map((o) => o.label.toUpperCase()));
+      let tokens: string[] = [];
+
+      // Normalize prefixes like "Option B", "Options A & C", "(B) Consistency", "B) 30", "B. Consistency"
+      const strippedPrefix = rawAns
+        .replace(/^(?:correct\s+)?options?\s*(?:is|are|:|-)?\s*/i, '')
+        .trim();
+
+      // Check if it's a single leading option label followed by option text, e.g. "(B) Consistency", "B) 30", "B. Text", "B - Text"
+      const singleWithTextMatch = /^\(?([A-F])\)?[).:\-\]]\s+\S+/i.exec(strippedPrefix);
+      if (singleWithTextMatch && optionLabels.has(singleWithTextMatch[1].toUpperCase())) {
+        tokens = [singleWithTextMatch[1].toUpperCase()];
+      } else {
+        // Otherwise extract all option-letter tokens separated by commas, &, "and", or spaces
+        const rawTokens = strippedPrefix
+          .replace(/\band\b/gi, ',')
+          .replace(/[()[\]]/g, ' ')
+          .split(/[,&\s]+/)
+          .map((t) => t.replace(/[).:\-]+$/, '').trim().toUpperCase())
+          .filter(Boolean);
+
+        const labelTokens = rawTokens.filter((t) => optionLabels.has(t));
+        tokens = labelTokens.length > 0 ? Array.from(new Set(labelTokens)) : rawTokens;
+      }
 
       if (tokens.length > 1) {
         q.type = 'mcq_multi';
@@ -267,6 +286,8 @@ function applyAnswerAndValidate(q: ParsedDocxQuestion, negativeExplicit: boolean
         if (tokens.includes(opt.label.toUpperCase())) {
           opt.isCorrect = true;
           matchedAny = true;
+        } else {
+          opt.isCorrect = false;
         }
       }
       if (!matchedAny) {
@@ -369,9 +390,19 @@ export function parseDocxHtmlToQuestions(
         }
       }
 
-      // "Q1. Correct Answer: 75  (Number Systems)" or "Q1. Answer: C — The passage argues..."
+      // Multi-column PDF answer key line, e.g. "1. (a)  2. (b)  3. (c)  4. (d)" or "1-A 2-B 3-C"
+      const multiKeyRe = /(?:^|\s)(?:Q\.?\s*)?(\d+)\s*(?:[:\-–—.)\]]|\s)\s*\(?([A-F]|True|False|\d+(?:\.\d+)?)\)?(?=\s|$|,|;)/gi;
+      const multiMatches = Array.from(text.matchAll(multiKeyRe));
+      if (multiMatches.length >= 2) {
+        for (const mm of multiMatches) {
+          mergeAnswerKeyEntry(answerKeyMap, mm[1], { answer: mm[2].trim() });
+        }
+        continue;
+      }
+
+      // "Q1. Correct Answer: 75  (Number Systems)" or "Q1. Answer: C — The passage argues..." or "Ans 1: (B)"
       const solAnsMatch =
-        /^(?:Q(?:uestion)?\.?\s*|Sol(?:ution)?\.?\s*)?(\d+)[.):]?\s+(?:Correct\s*Answer|Answer|Ans|Key)\s*[:\-]\s*(.+)$/i.exec(
+        /^(?:Q(?:uestion)?\.?\s*|Sol(?:ution)?\.?\s*|Ans(?:wer)?\.?\s*)?(\d+)[.):]?\s+(?:Correct\s*(?:Answer|Option)|Answer|Ans|Key)\s*[:\-]\s*(.+)$/i.exec(
           text,
         );
       if (solAnsMatch) {
@@ -390,6 +421,21 @@ export function parseDocxHtmlToQuestions(
         continue;
       }
 
+      // Solution line starting directly with option letter + explanation, e.g. "1. (b) Since x = 5..." or "Q1. (B) — Because..."
+      const solOptMatch =
+        /^(?:Q(?:uestion)?\.?\s*|Sol(?:ution)?\.?\s*)?(\d+)[.):]\s*\(?([A-F])\)?(?:[).:\-–—]|\s+(?:—|–|-)?)\s*(.+)$/i.exec(
+          text,
+        );
+      if (solOptMatch && solOptMatch[3].trim().length > 2) {
+        const qNum = solOptMatch[1];
+        mergeAnswerKeyEntry(answerKeyMap, qNum, {
+          answer: solOptMatch[2].toUpperCase(),
+          explanationHtml: `<p>${solOptMatch[3].trim()}</p>`,
+        });
+        activeAnswerNum = String(Number(qNum));
+        continue;
+      }
+
       // "Q1. ..." or "Solution 1: ..." inside Explanations section
       const solStartMatch = /^(?:Q(?:uestion)?\.?\s*|Sol(?:ution)?\.?\s*)(\d+)[.):]\s*(.*)$/i.exec(text);
       if (solStartMatch) {
@@ -397,7 +443,12 @@ export function parseDocxHtmlToQuestions(
         activeAnswerNum = String(Number(qNum));
         const rest = solStartMatch[2].trim();
         if (rest) {
-          mergeAnswerKeyEntry(answerKeyMap, qNum, { explanationHtml: `<p>${rest}</p>` });
+          // If rest is just "(b)" or "B" or "75", treat as answer rather than explanation
+          if (/^\(?([A-F])\)?\.?$/i.test(rest) || /^(?:true|false|\d+(?:\.\d+)?)$/i.test(rest)) {
+            mergeAnswerKeyEntry(answerKeyMap, qNum, { answer: rest.replace(/[().]/g, '') });
+          } else {
+            mergeAnswerKeyEntry(answerKeyMap, qNum, { explanationHtml: `<p>${rest}</p>` });
+          }
         }
         continue;
       }
@@ -412,8 +463,8 @@ export function parseDocxHtmlToQuestions(
         continue;
       }
 
-      // Compact key line: "1. B" / "1 - 75" / "1) True"
-      const compactKeyMatch = /^(?:Q\.?\s*)?(\d+)\s*[:\-–—.)\]]\s*([A-Za-z0-9.,\s&/\-+%]{1,40})$/i.exec(text);
+      // Compact key line: "1. B" / "1. (b)" / "1 - 75" / "1) True"
+      const compactKeyMatch = /^(?:Q\.?\s*)?(\d+)\s*[:\-–—.)\]]\s*([A-Za-z0-9.,\s&/\-+%()[\]]{1,40})$/i.exec(text);
       if (compactKeyMatch && !activeAnswerNum) {
         mergeAnswerKeyEntry(answerKeyMap, compactKeyMatch[1], { answer: compactKeyMatch[2].trim() });
         continue;
@@ -571,7 +622,13 @@ export function parseDocxHtmlToQuestions(
     const optMatch = OPTION_LINE_RE.exec(text);
     if (optMatch) {
       const label = optMatch[1].toUpperCase();
-      const contentHtml = blockHtml.replace(/^(<p[^>]*>)\s*\(?[A-F][).:\]]\s*/i, '$1');
+      const isMarkedCorrect = /(?:\s*(?:✓|✔|\[correct\]|\(correct\)))\s*$/i.test(optMatch[2]);
+      const contentHtml = blockHtml
+        .replace(/^(<p[^>]*>)\s*\(?[A-F][).:\]]\s*/i, '$1')
+        .replace(/\s*(?:✓|✔|\[correct\]|\(correct\))\s*(<\/p>)$/i, '$1');
+      if (isMarkedCorrect && !current.correctAnswer) {
+        current.correctAnswer = label;
+      }
       current.options.push({
         label,
         contentHtml: contentHtml || `<p>${optMatch[2]}</p>`,

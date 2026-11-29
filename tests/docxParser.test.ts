@@ -165,4 +165,59 @@ describe('Word (.docx) Question Parser', () => {
     expect(result.questions[2].options[2].isCorrect).toBe(true);
     expect(result.questions[2].options[3].contentHtml).not.toContain('Answer Key');
   });
+
+  it('extracts correct options from PDF-style Answer: (B) Text, Option B, multi-column Answer Key, and checkmarks', () => {
+    const html = `
+      <p>1. What is 2 + 2?</p>
+      <p>(a) 3</p>
+      <p>(b) 4</p>
+      <p>(c) 5</p>
+      <p>(d) 6</p>
+      <p>Ans: (b) 4</p>
+      <p>2. Capital of France?</p>
+      <p>A) Berlin</p>
+      <p>B) Madrid</p>
+      <p>C) Paris</p>
+      <p>D) Rome</p>
+      <p>Correct Option: C</p>
+      <p>3. Which is a prime number?</p>
+      <p>A) 4</p>
+      <p>B) 9</p>
+      <p>C) 11 ✓</p>
+      <p>D) 15</p>
+      <p>4. Largest planet?</p>
+      <p>(A) Mars</p>
+      <p>(B) Jupiter</p>
+      <p>(C) Venus</p>
+      <p>(D) Mercury</p>
+      <p>5. Boiling point of water in C?</p>
+      <p>(A) 50</p>
+      <p>(B) 90</p>
+      <p>(C) 100</p>
+      <p>(D) 120</p>
+      <p>ANSWER KEY</p>
+      <p>4. (b)   5. (c)</p>
+    `;
+
+    const result = parseDocxHtmlToQuestions(html);
+    expect(result.questions).toHaveLength(5);
+    expect(result.questions.every((q) => !q.hasError)).toBe(true);
+
+    expect(result.questions[0].type).toBe('mcq_single');
+    expect(result.questions[0].correctAnswer).toBe('B');
+    expect(result.questions[0].options[1].isCorrect).toBe(true);
+
+    expect(result.questions[1].correctAnswer).toBe('C');
+    expect(result.questions[1].options[2].isCorrect).toBe(true);
+
+    expect(result.questions[2].correctAnswer).toBe('C');
+    expect(result.questions[2].options[2].isCorrect).toBe(true);
+    expect(result.questions[2].options[2].contentHtml).not.toContain('✓');
+
+    expect(result.questions[3].correctAnswer).toBe('B');
+    expect(result.questions[3].options[1].isCorrect).toBe(true);
+
+    expect(result.questions[4].correctAnswer).toBe('C');
+    expect(result.questions[4].options[2].isCorrect).toBe(true);
+  });
 });
