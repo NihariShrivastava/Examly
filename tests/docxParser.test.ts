@@ -269,4 +269,38 @@ describe('Word (.docx) Question Parser', () => {
     expect(result.questions[3].sectionName).toBe('Quantitative Aptitude');
     expect(result.questions[3].options[1].isCorrect).toBe(true);
   });
+
+  it('never turns Answer Key lines into fake questions even with subtitles or missing headings', () => {
+    const html = `
+      <p>1. First question?</p>
+      <p>(A) Alpha</p>
+      <p>(B) Beta</p>
+      <p>2. Second question?</p>
+      <p>(A) Gamma</p>
+      <p>(B) Delta</p>
+      <p>Answer Key - CAT Mock Paper 2026</p>
+      <p>1. (b)</p>
+      <p>2. (a)</p>
+    `;
+
+    const result = parseDocxHtmlToQuestions(html);
+    expect(result.questions).toHaveLength(2);
+    expect(result.questions[0].options[1].isCorrect).toBe(true);
+    expect(result.questions[1].options[0].isCorrect).toBe(true);
+
+    const htmlNoHeading = `
+      <p>1. First question?</p>
+      <p>(A) Alpha</p>
+      <p>(B) Beta</p>
+      <p>2. Second question?</p>
+      <p>(A) Gamma</p>
+      <p>(B) Delta</p>
+      <p>1. (b)</p>
+      <p>2. (a)</p>
+    `;
+    const result2 = parseDocxHtmlToQuestions(htmlNoHeading);
+    expect(result2.questions).toHaveLength(2);
+    expect(result2.questions[0].options[1].isCorrect).toBe(true);
+    expect(result2.questions[1].options[0].isCorrect).toBe(true);
+  });
 });

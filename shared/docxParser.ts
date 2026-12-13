@@ -46,7 +46,13 @@ const PASSAGE_RE =
 const PASSAGE_RANGE_RE = /(?:Q(?:uestions?)?\.?\s*)?(\d+)\s*(?:[-–—]|to)\s*(?:Q(?:uestions?)?\.?\s*)?(\d+)/i;
 const SECTION_HEADING_RE = /^(?:SECTION|PART)\s+(?:[IVX0-9]+|[A-Z])\s*[—–\-:]\s*(.+)$/i;
 const ANSWER_SECTION_RE =
-  /^(?:(?:PART|SECTION)\s+(?:[IVX0-9]+|[A-Z])\s*[:\-–—.]?\s*)?(?:(?:QUICK\s+)?ANSWER\s*KEY(?:\s*(?:&|AND|,)\s*(?:DETAILED\s+)?(?:SOLUTIONS?|EXPLANATIONS?))?|(?:HINTS?\s*(?:&|AND)\s*)?(?:DETAILED\s+)?SOLUTIONS?(?:\s*(?:&|AND)\s*(?:ANSWER\s*KEY|EXPLANATIONS?))?|STEP-BY-STEP\s+EXPLANATIONS?|CORRECT\s+ANSWERS?|ANSWERS?(?:\s*(?:&|AND)\s*(?:DETAILED\s+)?(?:EXPLANATIONS?|SOLUTIONS?))?|KEY)(?:\s*\([^)]+\))?\s*[:\-–—.]?$/i;
+  /^(?:(?:PART|SECTION)\s+(?:[IVX0-9]+|[A-Z])\s*[:\-–—.|]?\s*)?(?:(?:(?:QUICK\s+)?ANSWER\s*KEY|ANSWERS?\s*(?:KEY|SHEET)|KEY\s+TO\s+(?:QUESTIONS|TEST|PAPER)|(?:HINTS?\s*(?:&|AND)\s*)?(?:DETAILED\s+)?SOLUTIONS?(?:\s*(?:&|AND)\s*(?:ANSWER\s*KEY|EXPLANATIONS?))|STEP-BY-STEP\s+EXPLANATIONS?|CORRECT\s+ANSWERS?|ANSWERS?\s*(?:&|AND)\s*(?:DETAILED\s+)?(?:EXPLANATIONS?|SOLUTIONS?))\b.*|(?:ANSWERS?|SOLUTIONS?|KEY)(?:\s*\([^)]+\))?\s*[:\-–—.]?)$/i;
+
+function isAnswerSectionHeading(text: string): boolean {
+  const t = text.trim();
+  if (!t || t.length > 100 || t.endsWith('?')) return false;
+  return ANSWER_SECTION_RE.test(t);
+}
 const PART_HEADING_RE = /^PART\s+[IVX0-9]+\s*[:\-–—.]\s*.+$/i;
 const ANSWER_SUBHEADING_RE =
   /^(?:Quick\s+Answer\s+Key(?:\s+Reference)?|Step-by-Step\s+Explanations?|Detailed\s+Solutions?|Answer\s+Key|VARC|DILR|LRDI|Quant(?:itative\s+Aptitude)?|Verbal\s+Ability)\s*[:\-–—.]?$/i;
@@ -363,7 +369,7 @@ export function parseDocxHtmlToQuestions(
     const { text, html: blockHtml } = blocks[i];
 
     // Enter Answer Key / Detailed Solutions section at the end of the document
-    if (ANSWER_SECTION_RE.test(text)) {
+    if (isAnswerSectionHeading(text)) {
       finalizeCurrent();
       collectingPassage = false;
       inAnswerSection = true;
@@ -520,19 +526,49 @@ export function parseDocxHtmlToQuestions(
       continue;
     }
 
+    // Auto-detect Answer Key block even if heading was missing/mangled
+    if (questions.length > 0) {
+      const multiKeyCheckRe = /(?:^|\s)(?:Q\.?\s*)?(\d+)\s*(?:[:\-–—.)\]]|\s)\s*\(?([A-F]|True|False)\)?(?=\s|$|,|;)/gi;
+      const multiCheck = Array.from(text.matchAll(multiKeyCheckRe));
+      if (multiCheck.length >= 2 && multiCheck.every((m) => questionNums.includes(String(Number(m[1]))))) {
+        finalizeCurrent();
+        collectingPassage = false;
+        inAnswerSection = true;
+        activeAnswerNum = null;
+        for (const mm of multiCheck) {
+          mergeAnswerKeyEntry(answerKeyMap, mm[1], { answer: mm[2].trim() });
+        }
+        continue;
+      }
+    }
+
     // Question start
     const qMatch = QUESTION_START_RE.exec(text);
     if (qMatch) {
-      collectingPassage = false;
-      finalizeCurrent();
       const qNumDigits = qMatch[1] ?? qMatch[3] ?? String(questions.length + 1);
       const qNumVal = Number(qNumDigits);
+      const restText = (qMatch[2] ?? qMatch[4] ?? '').trim();
+
+      // If this looks like "1. (b)" or "Q1. B" and Q1 was already parsed, it's an Answer Key line, NOT a new question!
+      if (
+        questionNums.includes(String(qNumVal)) &&
+        (/^\(?([A-F])\)?\.?$/i.test(restText) || /^(?:true|false)$/i.test(restText))
+      ) {
+        finalizeCurrent();
+        collectingPassage = false;
+        inAnswerSection = true;
+        activeAnswerNum = null;
+        mergeAnswerKeyEntry(answerKeyMap, String(qNumVal), { answer: restText.replace(/[().]/g, '') });
+        continue;
+      }
+
+      collectingPassage = false;
+      finalizeCurrent();
       if (activePassageEndNum !== null && qNumVal > activePassageEndNum) {
         activePassage = null;
         activePassageGroupId = null;
         activePassageEndNum = null;
       }
-      const restText = (qMatch[2] ?? qMatch[4] ?? '').trim();
       const meta = parseQuestionHeaderMeta(restText);
 
       const rawNum = `Q${qNumVal}`;
