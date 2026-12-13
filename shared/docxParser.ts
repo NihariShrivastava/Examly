@@ -44,7 +44,7 @@ const DIFFICULTY_RE = /^(?:Difficulty|Level)\s*:\s*(easy|medium|hard)$/i;
 const PASSAGE_RE =
   /^(?:(?:RC\s*)?Passage(?:\s*\d+)?|Directions?(?:\s+for\s+(?:Q(?:uestions?)?\.?\s*\d+[^:]*))?|Comprehension|Case\s*Study|Caselet|DILR\s*Set(?:\s*\d+)?|Set\s*\d+|Read\s+the\s+following\s+(?:passage|information|data|caselet)[^:]*)(?:\s*\([^)]+\))?\s*[:\-–—]?\s*(.*)$/i;
 const PASSAGE_RANGE_RE = /(?:Q(?:uestions?)?\.?\s*)?(\d+)\s*(?:[-–—]|to)\s*(?:Q(?:uestions?)?\.?\s*)?(\d+)/i;
-const SECTION_HEADING_RE = /^(?:SECTION|PART)\s+(?:[IVX0-9]+|[A-Z])\s*[—–\-:]\s*(.+)$/i;
+const SECTION_HEADING_RE = /^(?:SECTION|PART)\s+(?:[IVX0-9]+|[A-Z])(?:\s*[—–\-:]\s*|\s+)(.+)$/i;
 const ANSWER_SECTION_RE =
   /^(?:(?:PART|SECTION)\s+(?:[IVX0-9]+|[A-Z])\s*[:\-–—.|]?\s*)?(?:(?:(?:QUICK\s+)?ANSWER\s*KEY|ANSWERS?\s*(?:KEY|SHEET)|KEY\s+TO\s+(?:QUESTIONS|TEST|PAPER)|(?:HINTS?\s*(?:&|AND)\s*)?(?:DETAILED\s+)?SOLUTIONS?(?:\s*(?:&|AND)\s*(?:ANSWER\s*KEY|EXPLANATIONS?))|STEP-BY-STEP\s+EXPLANATIONS?|CORRECT\s+ANSWERS?|ANSWERS?\s*(?:&|AND)\s*(?:DETAILED\s+)?(?:EXPLANATIONS?|SOLUTIONS?))\b.*|(?:ANSWERS?|SOLUTIONS?|KEY)(?:\s*\([^)]+\))?\s*[:\-–—.]?)$/i;
 
@@ -340,6 +340,7 @@ export function parseDocxHtmlToQuestions(
 
   let activePassage: string | null = null;
   let activePassageGroupId: string | null = null;
+  let activePassageStartNum: number | null = null;
   let activePassageEndNum: number | null = null;
   let passageCounter = 0;
   let activeSectionName = 'Section 1';
@@ -437,23 +438,25 @@ export function parseDocxHtmlToQuestions(
         continue;
       }
 
-      // Solution line starting directly with option letter + explanation, e.g. "1. (b) Since x = 5..." or "Q1. (B) — Because..."
+      // Solution line starting directly with option letter + optional explanation, e.g. "Q1 (B) The passage...", "1. (b) Since...", "Q13 (B)"
       const solOptMatch =
-        /^(?:Q(?:uestion)?\.?\s*|Sol(?:ution)?\.?\s*)?(\d+)[.):]\s*\(?([A-F])\)?(?:[).:\-–—]|\s+(?:—|–|-)?)\s*(.+)$/i.exec(
+        /^(?:(?:Q(?:uestion)?\.?\s*|Sol(?:ution)?\.?\s*)(\d+)[.):]?|(\d+)[.):])\s*\(?([A-F])\)?(?:[).:\-–—]|\s+(?:—|–|-)?)?\s*(.*)$/i.exec(
           text,
         );
-      if (solOptMatch && solOptMatch[3].trim().length > 2) {
-        const qNum = solOptMatch[1];
+      if (solOptMatch) {
+        const qNum = solOptMatch[1] ?? solOptMatch[2];
+        const ansLetter = solOptMatch[3].toUpperCase();
+        const expRest = (solOptMatch[4] ?? '').trim();
         mergeAnswerKeyEntry(answerKeyMap, qNum, {
-          answer: solOptMatch[2].toUpperCase(),
-          explanationHtml: `<p>${solOptMatch[3].trim()}</p>`,
+          answer: ansLetter,
+          explanationHtml: expRest ? `<p>${expRest}</p>` : undefined,
         });
         activeAnswerNum = String(Number(qNum));
         continue;
       }
 
       // "Q1. ..." or "Solution 1: ..." inside Explanations section
-      const solStartMatch = /^(?:Q(?:uestion)?\.?\s*|Sol(?:ution)?\.?\s*)(\d+)[.):]\s*(.*)$/i.exec(text);
+      const solStartMatch = /^(?:Q(?:uestion)?\.?\s*|Sol(?:ution)?\.?\s*)(\d+)[.):]?\s*(.*)$/i.exec(text);
       if (solStartMatch) {
         const qNum = solStartMatch[1];
         activeAnswerNum = String(Number(qNum));
@@ -496,15 +499,17 @@ export function parseDocxHtmlToQuestions(
       continue;
     }
 
-    // Section heading (e.g. "Section I — VARC (Questions 1–10)")
+    // Section heading (e.g. "Section I — VARC (Questions 1–10)" or "SECTION I VERBAL ABILITY & READING COMPREHENSION (VARC)")
     const secMatch = SECTION_HEADING_RE.exec(text);
     if (secMatch) {
       finalizeCurrent();
       collectingPassage = false;
       activePassage = null;
       activePassageGroupId = null;
+      activePassageStartNum = null;
       activePassageEndNum = null;
-      const cleanSec = secMatch[1].replace(/\s*\([^)]*\)\s*$/, '').trim() || 'Section 1';
+      const rawSec = secMatch[1].trim();
+      const cleanSec = rawSec.replace(/\s*\((?:Questions?|Q\.?)\s*\d+[^)]*\)\s*$/i, '').trim() || rawSec || 'Section 1';
       activeSectionName = cleanSec;
       activeSectionTopic = cleanSec;
       if (!discoveredSections.includes(cleanSec)) {
@@ -521,6 +526,7 @@ export function parseDocxHtmlToQuestions(
       passageCounter += 1;
       activePassageGroupId = `grp_import_${passageCounter}`;
       const rangeMatch = PASSAGE_RANGE_RE.exec(text);
+      activePassageStartNum = rangeMatch ? Number(rangeMatch[1]) : null;
       activePassageEndNum = rangeMatch ? Number(rangeMatch[2]) : null;
       activePassage = passMatch[1] ? `<p>${passMatch[1]}</p>` : '';
       continue;
@@ -545,9 +551,21 @@ export function parseDocxHtmlToQuestions(
     // Question start
     const qMatch = QUESTION_START_RE.exec(text);
     if (qMatch) {
+      const hasExplicitQPrefix = Boolean(qMatch[1]);
       const qNumDigits = qMatch[1] ?? qMatch[3] ?? String(questions.length + 1);
       const qNumVal = Number(qNumDigits);
       const restText = (qMatch[2] ?? qMatch[4] ?? '').trim();
+
+      // Numbered clues inside a passage (e.g. "1. P sits..." inside "DIRECTIONS (QUESTIONS 9-10)") are part of the passage, NOT questions!
+      if (
+        collectingPassage &&
+        !hasExplicitQPrefix &&
+        ((activePassageStartNum !== null && qNumVal < activePassageStartNum) ||
+          (questions.length > 0 && qNumVal <= Number(questionNums[questionNums.length - 1])))
+      ) {
+        activePassage = (activePassage ?? '') + blockHtml;
+        continue;
+      }
 
       // If this looks like "1. (b)" or "Q1. B" and Q1 was already parsed, it's an Answer Key line, NOT a new question!
       if (
@@ -567,6 +585,7 @@ export function parseDocxHtmlToQuestions(
       if (activePassageEndNum !== null && qNumVal > activePassageEndNum) {
         activePassage = null;
         activePassageGroupId = null;
+        activePassageStartNum = null;
         activePassageEndNum = null;
       }
       const meta = parseQuestionHeaderMeta(restText);

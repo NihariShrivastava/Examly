@@ -303,4 +303,138 @@ describe('Word (.docx) Question Parser', () => {
     expect(result2.questions[0].options[1].isCorrect).toBe(true);
     expect(result2.questions[1].options[0].isCorrect).toBe(true);
   });
+
+  it('parses the exact 15-question 3-section CAT Mock PDF with passage clues 1-5 and Q1 (B) answer table', () => {
+    const html = `
+      <p>Common Admission Test (CAT) — Mock Question Paper</p>
+      <p>SECTION I VERBAL ABILITY &amp; READING COMPREHENSION (VARC)</p>
+      <p>DIRECTIONS (QUESTIONS 1–3): READ THE PASSAGE CAREFULLY AND ANSWER THE QUESTIONS THAT FOLLOW.</p>
+      <p>For decades, behavioral economists have challenged the classical assumption.</p>
+      <p>Q1. According to the passage, why does institutional inertia often persist?</p>
+      <p>(A) Individuals lack access.</p>
+      <p>(B) Potential disadvantages of change are perceived more acutely.</p>
+      <p>(C) Classical economic models.</p>
+      <p>(D) Cognitive heuristics eliminate.</p>
+      <p>Q2. Which of the following best describes the relationship?</p>
+      <p>(A) Cognitive heuristics are deliberate.</p>
+      <p>(B) Status quo bias is a specific manifestation.</p>
+      <p>(C) Status quo bias precedes.</p>
+      <p>(D) Mutually exclusive.</p>
+      <p>Q3. The author's primary purpose in the passage is to:</p>
+      <p>(A) argue for abandonment.</p>
+      <p>(B) quantify exact losses.</p>
+      <p>(C) explain the psychological mechanisms.</p>
+      <p>(D) propose a framework.</p>
+      <p>Q4. Para-Summary: Select the option that best captures the essence.</p>
+      <p>(A) Strict exclusionary reserves.</p>
+      <p>(B) Modern ecology favors integrating sustainable human land use.</p>
+      <p>(C) Rotational grazing only.</p>
+      <p>(D) Early conservationists ignored.</p>
+      <p>Q5. Odd Sentence Out: Four sentences related to a topic are given below.</p>
+      <p>(A) Epigraphy allows historians.</p>
+      <p>(B) Stone inscriptions.</p>
+      <p>(C) Modern digital typography.</p>
+      <p>(D) Royal edicts.</p>
+      <p>SECTION II DATA INTERPRETATION &amp; LOGICAL REASONING (DILR)</p>
+      <p>DIRECTIONS (QUESTIONS 6–8): STUDY THE TABLE BELOW AND ANSWER THE QUESTIONS THAT FOLLOW.</p>
+      <p>Region Quarter 1 (Q1) Quarter 2 (Q2) Quarter 3 (Q3) Quarter 4 (Q4)</p>
+      <p>North Zone 120 150 180 150</p>
+      <p>Q6. What is the percentage contribution of the West Zone?</p>
+      <p>(A) 30.00%</p>
+      <p>(B) 33.33%</p>
+      <p>(C) 35.50%</p>
+      <p>(D) 37.50%</p>
+      <p>Q7. Which region recorded the highest percentage growth?</p>
+      <p>(A) North Zone</p>
+      <p>(B) South Zone</p>
+      <p>(C) East Zone</p>
+      <p>(D) West Zone</p>
+      <p>Q8. What is the ratio of total sales?</p>
+      <p>(A) 12 : 13</p>
+      <p>(B) 15 : 16</p>
+      <p>(C) 6 : 7</p>
+      <p>(D) 1 : 1</p>
+      <p>DIRECTIONS (QUESTIONS 9–10): READ THE LOGICAL CONDITIONS BELOW AND ANSWER THE QUESTIONS.</p>
+      <p>Five executives—P, Q, R, S, and T—are seated in a single row facing North.</p>
+      <p>1. P sits immediately to the left of the Marketing executive.</p>
+      <p>2. R sits at one of the extreme ends of the row and works in IT.</p>
+      <p>3. Exactly two people sit between R and S, who works in Finance.</p>
+      <p>4. Q sits immediately to the right of S.</p>
+      <p>5. The Operations executive sits at the exact center of the row.</p>
+      <p>Q9. Who among the following works in the Operations department?</p>
+      <p>(A) P</p>
+      <p>(B) Q</p>
+      <p>(C) S</p>
+      <p>(D) T</p>
+      <p>Q10. Which department does P belong to?</p>
+      <p>(A) HR; 1st from the left</p>
+      <p>(B) HR; 2nd from the left</p>
+      <p>(C) Marketing; 3rd from the left</p>
+      <p>(D) Operations; 3rd from the left</p>
+      <p>SECTION III QUANTITATIVE APTITUDE (QA)</p>
+      <p>Q11. A merchant marks up the cost price by 40%.</p>
+      <p>(A) 0.8% Profit</p>
+      <p>(B) 0.8% Loss</p>
+      <p>(C) 1.2% Profit</p>
+      <p>(D) 2.0% Loss</p>
+      <p>Q12. Pipes A and B can fill an empty cistern.</p>
+      <p>(A) 8 hours</p>
+      <p>(B) 9 hours</p>
+      <p>(C) 10 hours</p>
+      <p>(D) 12 hours</p>
+      <p>Q13. If log2(x - 1) + log2(x + 1) = 3, what is x?</p>
+      <p>(A) 2</p>
+      <p>(B) 3</p>
+      <p>(C) 4</p>
+      <p>(D) 9</p>
+      <p>Q14. A 60-liter mixture contains milk and water.</p>
+      <p>(A) 10 liters</p>
+      <p>(B) 12 liters</p>
+      <p>(C) 15 liters</p>
+      <p>(D) 18 liters</p>
+      <p>Q15. How many distinct 4-digit even numbers?</p>
+      <p>(A) 36</p>
+      <p>(B) 42</p>
+      <p>(C) 48</p>
+      <p>(D) 54</p>
+      <p>ANSWER KEY SOLUTIONS &amp; EXPLANATIONS</p>
+      <p>Q. No.</p>
+      <p>Correct</p>
+      <p>Option</p>
+      <p>Concise Explanation</p>
+      <p>Q1 (B) The second paragraph states that individuals frame disadvantages of change.</p>
+      <p>Q2 (B) The first paragraph notes that cognitive heuristics introduce biases.</p>
+      <p>Q3 (C) The passage focuses on explaining how cognitive heuristics work.</p>
+      <p>Q4 (B) The text contrasts early exclusionary conservation.</p>
+      <p>Q5 (C) Sentences A, B, and D discuss ancient epigraphy.</p>
+      <p>Q6 (B) Zone totals: North = 600, West Zone share = 33.33%.</p>
+      <p>Q7 (A) Growth from Q1 to Q3: North = 50%.</p>
+      <p>Q8 (A) Q2 total = 600, Q4 total = 650. Ratio = 12 : 13.</p>
+      <p>Q9 (D) From left to right, the unique valid arrangement.</p>
+      <p>Q10 (A) Following the valid seating order from left to right.</p>
+      <p>Q11 (A) Let CP = 100. Net profit = 0.8%.</p>
+      <p>Q12 (C) Net part filled per hour = 1/10. Total time = 10 hours.</p>
+      <p>Q13 (B)</p>
+      <p>log2[(x - 1)(x + 1)] = 3 =&gt; x = 3.</p>
+      <p>Q14 (B) Initial milk = 36 L. Water to add = 12 liters.</p>
+      <p>Q15 (B) Thousands digit can be 5, 6, or 8. Total = 42.</p>
+    `;
+
+    const result = parseDocxHtmlToQuestions(html);
+    expect(result.sections).toEqual([
+      'VERBAL ABILITY & READING COMPREHENSION (VARC)',
+      'DATA INTERPRETATION & LOGICAL REASONING (DILR)',
+      'QUANTITATIVE APTITUDE (QA)',
+    ]);
+    expect(result.questions).toHaveLength(15);
+    expect(result.questions.every((q) => !q.hasError)).toBe(true);
+    expect(result.questions.map((q) => q.correctAnswer)).toEqual([
+      'B', 'B', 'C', 'B', 'C',
+      'B', 'A', 'A', 'D', 'A',
+      'A', 'C', 'B', 'B', 'B',
+    ]);
+    expect(result.questions[8].passageContent).toContain('P sits immediately to the left');
+    expect(result.questions[8].passageContent).toContain('Operations executive sits at the exact center');
+    expect(result.questions[12].explanationHtml).toContain('x = 3');
+  });
 });
