@@ -220,4 +220,53 @@ describe('Word (.docx) Question Parser', () => {
     expect(result.questions[4].correctAnswer).toBe('C');
     expect(result.questions[4].options[2].isCorrect).toBe(true);
   });
+
+  it('auto-detects sections, linked passage ranges with passageGroupId, and marks answer key options', () => {
+    const html = `
+      <p>Section A — VARC (Questions 1–3)</p>
+      <p>Directions (Q1–Q2): Read the following passage carefully.</p>
+      <p>Urban forests cool down city blocks by up to 4 degrees Celsius.</p>
+      <p>1. By how much can urban forests cool city blocks?</p>
+      <p>(A) 1 degree</p>
+      <p>(B) 4 degrees</p>
+      <p>(C) 10 degrees</p>
+      <p>(D) 15 degrees</p>
+      <p>2. Which word best describes the effect?</p>
+      <p>(A) Heating</p>
+      <p>(B) Cooling</p>
+      <p>(C) Drying</p>
+      <p>(D) Flooding</p>
+      <p>3. Standalone grammar question after passage range.</p>
+      <p>(A) Option A</p>
+      <p>(B) Option B</p>
+      <p>Section B — Quantitative Aptitude</p>
+      <p>4. What is 12 * 12?</p>
+      <p>(A) 120</p>
+      <p>(B) 144</p>
+      <p>ANSWER KEY (Practice Paper)</p>
+      <p>1. (b)  2. (b)  3. (a)  4. (b)</p>
+    `;
+
+    const result = parseDocxHtmlToQuestions(html);
+    expect(result.sections).toEqual(['VARC', 'Quantitative Aptitude']);
+    expect(result.questions).toHaveLength(4);
+    expect(result.questions.every((q) => !q.hasError)).toBe(true);
+
+    // Q1 & Q2 share passageGroupId and passageContent in VARC
+    expect(result.questions[0].sectionName).toBe('VARC');
+    expect(result.questions[0].passageGroupId).toBeTruthy();
+    expect(result.questions[0].passageGroupId).toBe(result.questions[1].passageGroupId);
+    expect(result.questions[0].passageContent).toContain('Urban forests cool down');
+    expect(result.questions[0].options[1].isCorrect).toBe(true);
+    expect(result.questions[1].options[1].isCorrect).toBe(true);
+
+    // Q3 is outside Q1-Q2 range, so passage cleared
+    expect(result.questions[2].passageGroupId).toBeNull();
+    expect(result.questions[2].passageContent).toBeNull();
+    expect(result.questions[2].options[0].isCorrect).toBe(true);
+
+    // Q4 is in Quantitative Aptitude
+    expect(result.questions[3].sectionName).toBe('Quantitative Aptitude');
+    expect(result.questions[3].options[1].isCorrect).toBe(true);
+  });
 });

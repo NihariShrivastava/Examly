@@ -137,7 +137,13 @@ export const testInputSchema = z.object({
 export const importDocxTestSchema = z.object({
   test: testInputSchema,
   sectionTitle: z.string().trim().min(1).max(80).default('General Section'),
-  questions: z.array(questionInputSchema.omit({ sectionId: true })).min(1),
+  questions: z
+    .array(
+      questionInputSchema
+        .omit({ sectionId: true })
+        .extend({ sectionTitle: z.string().trim().min(1).max(80).optional() }),
+    )
+    .min(1),
 });
 
 export const assignTestSchema = z.object({

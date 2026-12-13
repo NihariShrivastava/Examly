@@ -275,8 +275,25 @@ testRoutes.post('/import-docx', async (c) => {
   const { test: t, sectionTitle, questions: qs } = parsed.data;
 
   const testId = generateId('tst');
-  const secId = generateId('sec');
   const totalMarks = qs.reduce((sum, q) => sum + q.positiveMarks, 0);
+
+  // Auto-create sections in order of appearance from imported questions
+  const sectionIdByTitle = new Map<string, string>();
+  const sectionRows: Array<{ id: string; testId: string; title: string; description: string; sortOrder: number }> = [];
+  for (const q of qs) {
+    const title = (q.sectionTitle || sectionTitle).trim() || sectionTitle;
+    if (!sectionIdByTitle.has(title)) {
+      const id = generateId('sec');
+      sectionIdByTitle.set(title, id);
+      sectionRows.push({
+        id,
+        testId,
+        title,
+        description: '',
+        sortOrder: sectionRows.length,
+      });
+    }
+  }
 
   const stmts: any[] = [
     db.insert(tests).values({
@@ -300,17 +317,12 @@ testRoutes.post('/import-docx', async (c) => {
       autoSubmitOnTabLimit: t.autoSubmitOnTabLimit,
       createdBy: actor.id,
     }),
-    db.insert(sections).values({
-      id: secId,
-      testId,
-      title: sectionTitle,
-      description: '',
-      sortOrder: 0,
-    }),
+    ...sectionRows.map((sec) => db.insert(sections).values(sec)),
   ];
 
   qs.forEach((q, idx) => {
     const qId = generateId('que');
+    const secId = sectionIdByTitle.get((q.sectionTitle || sectionTitle).trim() || sectionTitle) ?? sectionRows[0].id;
     stmts.push(
       db.insert(questions).values({
         id: qId,

@@ -819,15 +819,33 @@ export function TestBuilderPage() {
         return;
       }
 
-      const targetSec = activeSectionId || sections[0]?.id;
+      const sectionMap = new Map<string, string>(
+        sections.map((s) => [s.title.toLowerCase(), s.id]),
+      );
+      const fallbackSec = activeSectionId || sections[0]?.id;
       for (let i = 0; i < parsed.questions.length; i++) {
         const q = parsed.questions[i];
+        let targetSec = fallbackSec;
+        if (q.sectionName && q.sectionName !== 'Section 1') {
+          const existingId = sectionMap.get(q.sectionName.toLowerCase());
+          if (existingId) {
+            targetSec = existingId;
+          } else {
+            const createdSec = await apiFetch<{ id: string }>(`/api/tests/${testId}/sections`, {
+              method: 'POST',
+              body: JSON.stringify({ title: q.sectionName, description: '', sortOrder: sectionMap.size }),
+            });
+            sectionMap.set(q.sectionName.toLowerCase(), createdSec.id);
+            targetSec = createdSec.id;
+          }
+        }
         await apiFetch(`/api/tests/${testId}/questions`, {
           method: 'POST',
           body: JSON.stringify({
             sectionId: targetSec,
             type: q.type,
             promptHtml: q.promptHtml,
+            passageGroupId: q.passageGroupId ?? null,
             passageContent: q.passageContent ?? null,
             positiveMarks: q.positiveMarks,
             negativeMarks: q.negativeMarks,

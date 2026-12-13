@@ -9,8 +9,10 @@ export interface ParsedDocxOption {
 export interface ParsedDocxQuestion {
   tempId: string;
   rawNumber: string;
+  sectionName: string;
   type: QuestionType;
   promptHtml: string;
+  passageGroupId?: string | null;
   passageContent?: string | null;
   options: ParsedDocxOption[];
   correctAnswer: string | string[];
@@ -24,6 +26,7 @@ export interface ParsedDocxQuestion {
 }
 
 export interface DocxParseResult {
+  sections: string[];
   questions: ParsedDocxQuestion[];
   unparsableBlocks: Array<{ blockIndex: number; preview: string; reason: string }>;
 }
@@ -38,10 +41,12 @@ const NEGATIVE_RE = /^(?:Negative(?:\s*Marks)?|-Marks)\s*:\s*([+-]?\d+(?:\.\d+)?
 const EXPLANATION_RE = /^(?:Explanation|Solution|Sol)\s*:\s*(.+)$/i;
 const TOPIC_RE = /^(?:Topic|Subject)\s*:\s*(.+)$/i;
 const DIFFICULTY_RE = /^(?:Difficulty|Level)\s*:\s*(easy|medium|hard)$/i;
-const PASSAGE_RE = /^(?:Passage|Direction|Directions|RC\s*Passage|DILR\s*Set|Set\s*\d+(?:\s*\([^)]+\))?)\s*:\s*(.*)$/i;
-const SECTION_HEADING_RE = /^(?:SECTION|PART)\s+[IVX0-9]+\s*[—–\-:]\s*(.+)$/i;
+const PASSAGE_RE =
+  /^(?:(?:RC\s*)?Passage(?:\s*\d+)?|Directions?(?:\s+for\s+(?:Q(?:uestions?)?\.?\s*\d+[^:]*))?|Comprehension|Case\s*Study|Caselet|DILR\s*Set(?:\s*\d+)?|Set\s*\d+|Read\s+the\s+following\s+(?:passage|information|data|caselet)[^:]*)(?:\s*\([^)]+\))?\s*[:\-–—]?\s*(.*)$/i;
+const PASSAGE_RANGE_RE = /(?:Q(?:uestions?)?\.?\s*)?(\d+)\s*(?:[-–—]|to)\s*(?:Q(?:uestions?)?\.?\s*)?(\d+)/i;
+const SECTION_HEADING_RE = /^(?:SECTION|PART)\s+(?:[IVX0-9]+|[A-Z])\s*[—–\-:]\s*(.+)$/i;
 const ANSWER_SECTION_RE =
-  /^(?:(?:PART|SECTION)\s+[IVX0-9]+\s*[:\-–—.]?\s*)?(?:(?:QUICK\s+)?ANSWER\s*KEY(?:\s*(?:&|AND|,)\s*(?:DETAILED\s+)?(?:SOLUTIONS?|EXPLANATIONS?))?|(?:HINTS?\s*(?:&|AND)\s*)?(?:DETAILED\s+)?SOLUTIONS?(?:\s*(?:&|AND)\s*(?:ANSWER\s*KEY|EXPLANATIONS?))?|STEP-BY-STEP\s+EXPLANATIONS?|CORRECT\s+ANSWERS?|ANSWERS?(?:\s*(?:&|AND)\s*(?:DETAILED\s+)?(?:EXPLANATIONS?|SOLUTIONS?))?|KEY)\s*[:\-–—.]?$/i;
+  /^(?:(?:PART|SECTION)\s+(?:[IVX0-9]+|[A-Z])\s*[:\-–—.]?\s*)?(?:(?:QUICK\s+)?ANSWER\s*KEY(?:\s*(?:&|AND|,)\s*(?:DETAILED\s+)?(?:SOLUTIONS?|EXPLANATIONS?))?|(?:HINTS?\s*(?:&|AND)\s*)?(?:DETAILED\s+)?SOLUTIONS?(?:\s*(?:&|AND)\s*(?:ANSWER\s*KEY|EXPLANATIONS?))?|STEP-BY-STEP\s+EXPLANATIONS?|CORRECT\s+ANSWERS?|ANSWERS?(?:\s*(?:&|AND)\s*(?:DETAILED\s+)?(?:EXPLANATIONS?|SOLUTIONS?))?|KEY)(?:\s*\([^)]+\))?\s*[:\-–—.]?$/i;
 const PART_HEADING_RE = /^PART\s+[IVX0-9]+\s*[:\-–—.]\s*.+$/i;
 const ANSWER_SUBHEADING_RE =
   /^(?:Quick\s+Answer\s+Key(?:\s+Reference)?|Step-by-Step\s+Explanations?|Detailed\s+Solutions?|Answer\s+Key|VARC|DILR|LRDI|Quant(?:itative\s+Aptitude)?|Verbal\s+Ability)\s*[:\-–—.]?$/i;
@@ -328,7 +333,12 @@ export function parseDocxHtmlToQuestions(
   const answerKeyMap = new Map<string, AnswerKeyEntry>();
 
   let activePassage: string | null = null;
+  let activePassageGroupId: string | null = null;
+  let activePassageEndNum: number | null = null;
+  let passageCounter = 0;
+  let activeSectionName = 'Section 1';
   let activeSectionTopic = 'General';
+  const discoveredSections: string[] = [];
   let collectingPassage = false;
   let inAnswerSection = false;
   let activeAnswerNum: string | null = null;
@@ -465,9 +475,12 @@ export function parseDocxHtmlToQuestions(
 
       // Compact key line: "1. B" / "1. (b)" / "1 - 75" / "1) True"
       const compactKeyMatch = /^(?:Q\.?\s*)?(\d+)\s*[:\-–—.)\]]\s*([A-Za-z0-9.,\s&/\-+%()[\]]{1,40})$/i.exec(text);
-      if (compactKeyMatch && !activeAnswerNum) {
-        mergeAnswerKeyEntry(answerKeyMap, compactKeyMatch[1], { answer: compactKeyMatch[2].trim() });
-        continue;
+      if (compactKeyMatch) {
+        const val = compactKeyMatch[2].trim();
+        if (!activeAnswerNum || /^\(?([A-F])\)?\.?$/i.test(val) || /^(?:true|false|\d+(?:\.\d+)?)$/i.test(val)) {
+          mergeAnswerKeyEntry(answerKeyMap, compactKeyMatch[1], { answer: val });
+          continue;
+        }
       }
 
       // Continuation paragraph of the active solution
@@ -483,7 +496,14 @@ export function parseDocxHtmlToQuestions(
       finalizeCurrent();
       collectingPassage = false;
       activePassage = null;
-      activeSectionTopic = secMatch[1].replace(/\s*\([^)]*\)\s*$/, '').trim() || 'General';
+      activePassageGroupId = null;
+      activePassageEndNum = null;
+      const cleanSec = secMatch[1].replace(/\s*\([^)]*\)\s*$/, '').trim() || 'Section 1';
+      activeSectionName = cleanSec;
+      activeSectionTopic = cleanSec;
+      if (!discoveredSections.includes(cleanSec)) {
+        discoveredSections.push(cleanSec);
+      }
       continue;
     }
 
@@ -492,6 +512,10 @@ export function parseDocxHtmlToQuestions(
     if (passMatch) {
       finalizeCurrent();
       collectingPassage = true;
+      passageCounter += 1;
+      activePassageGroupId = `grp_import_${passageCounter}`;
+      const rangeMatch = PASSAGE_RANGE_RE.exec(text);
+      activePassageEndNum = rangeMatch ? Number(rangeMatch[2]) : null;
       activePassage = passMatch[1] ? `<p>${passMatch[1]}</p>` : '';
       continue;
     }
@@ -502,10 +526,16 @@ export function parseDocxHtmlToQuestions(
       collectingPassage = false;
       finalizeCurrent();
       const qNumDigits = qMatch[1] ?? qMatch[3] ?? String(questions.length + 1);
+      const qNumVal = Number(qNumDigits);
+      if (activePassageEndNum !== null && qNumVal > activePassageEndNum) {
+        activePassage = null;
+        activePassageGroupId = null;
+        activePassageEndNum = null;
+      }
       const restText = (qMatch[2] ?? qMatch[4] ?? '').trim();
       const meta = parseQuestionHeaderMeta(restText);
 
-      const rawNum = `Q${Number(qNumDigits)}`;
+      const rawNum = `Q${qNumVal}`;
       let promptHtml = '';
       if (meta.remainingText) {
         // Keep original inline formatting when no bracket metadata stripped it, otherwise wrap remaining text
@@ -515,11 +545,17 @@ export function parseDocxHtmlToQuestions(
             : `<p>${meta.remainingText}</p>`;
       }
 
+      if (!discoveredSections.includes(activeSectionName)) {
+        discoveredSections.push(activeSectionName);
+      }
+
       current = {
         tempId: `docx-q-${questions.length + 1}`,
         rawNumber: rawNum,
+        sectionName: activeSectionName,
         type: activePassage ? 'rc_passage' : (meta.hintedType ?? 'mcq_single'),
         promptHtml,
+        passageGroupId: activePassage ? activePassageGroupId : null,
         passageContent: activePassage,
         options: [],
         correctAnswer: '',
@@ -670,5 +706,9 @@ export function parseDocxHtmlToQuestions(
     }
   }
 
-  return { questions, unparsableBlocks };
+  return {
+    sections: discoveredSections.length > 0 ? discoveredSections : ['Section 1'],
+    questions,
+    unparsableBlocks,
+  };
 }

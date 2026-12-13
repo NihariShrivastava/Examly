@@ -178,10 +178,12 @@ export function TestsListPage() {
           windowStart: new Date(formValues.windowStart).toISOString(),
           windowEnd: new Date(formValues.windowEnd).toISOString(),
         },
-        sectionTitle: 'Section 1',
+        sectionTitle: parsedQuestions[0]?.sectionName || 'Section 1',
         questions: parsedQuestions.map((q, idx) => ({
+          sectionTitle: q.sectionName || 'Section 1',
           type: q.type,
           promptHtml: q.promptHtml,
+          passageGroupId: q.passageGroupId ?? null,
           passageContent: q.passageContent ?? null,
           positiveMarks: q.positiveMarks,
           negativeMarks: q.negativeMarks,
