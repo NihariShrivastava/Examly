@@ -177,40 +177,143 @@ export function StudentsPage() {
     downloadBlob(blob, 'students.csv');
   };
 
-  const handleCsvUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      const text = ev.target?.result as string;
-      const rows = parseCsvRows(text);
+    try {
+      let rawRows: Array<Record<string, any>> = [];
+      if (file.name.toLowerCase().endsWith('.csv')) {
+        const text = await file.text();
+        rawRows = parseCsvRows(text);
+      } else {
+        const XLSX = await import('xlsx');
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(buf, { type: 'array' });
+        const firstSheet = wb.SheetNames[0];
+        if (firstSheet) {
+          rawRows = XLSX.utils.sheet_to_json<Record<string, any>>(wb.Sheets[firstSheet], { defval: '' });
+        }
+      }
+
+      const normalizeKey = (k: string) => k.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const rows = rawRows.slice(0, 500).map((raw, idx) => {
+        const mapped: Record<string, string> = {};
+        for (const [k, v] of Object.entries(raw)) {
+          mapped[normalizeKey(k)] = String(v ?? '').trim();
+        }
+        return {
+          rowNumber: idx + 2,
+          fullName: mapped.fullname || mapped.name || mapped.studentname || '',
+          username: mapped.username || mapped.userid || '',
+          password: mapped.password || '',
+          email: mapped.email || mapped.emailid || '',
+          phone: mapped.phone || mapped.mobile || mapped.phonenumber || '',
+          parentName: mapped.parentname || mapped.guardianname || '',
+          parentPhone: mapped.parentphone || mapped.guardianphone || '',
+          batchName: mapped.batchname || mapped.batch || 'General',
+        };
+      });
+
       const errors: string[] = [];
-      rows.forEach((r, idx) => {
-        if (!r.fullName || !r.username) {
-          errors.push(`Row ${idx + 2}: fullName and username are required`);
+      rows.forEach((r) => {
+        if (!r.fullName) {
+          errors.push(`Row ${r.rowNumber}: fullName is required`);
+        }
+        if (r.password && r.password.length < 6) {
+          errors.push(`Row ${r.rowNumber}: password must be at least 6 chars (or leave blank to auto-generate)`);
         }
       });
       setCsvData({ rows, errors });
-    };
-    reader.readAsText(file);
+    } catch (err: any) {
+      toast.error('Failed to read file: ' + (err.message || 'Invalid Excel/CSV'));
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleDownloadSampleExcel = async () => {
+    const XLSX = await import('xlsx');
+    const sampleRows = [
+      {
+        fullName: 'Aarav Sharma',
+        username: '',
+        password: '',
+        email: 'aarav@example.com',
+        phone: '9876543210',
+        parentName: 'Rajesh Sharma',
+        parentPhone: '9876543211',
+        batchName: 'CAT 2026 Morning',
+      },
+      {
+        fullName: 'Diya Patel',
+        username: 'diya.patel',
+        password: 'Password@123',
+        email: 'diya@example.com',
+        phone: '9876500001',
+        parentName: 'Meena Patel',
+        parentPhone: '9876500002',
+        batchName: 'CAT 2026 Weekend',
+      },
+    ];
+    const ws = XLSX.utils.json_to_sheet(sampleRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Students');
+    XLSX.writeFile(wb, 'students-import-template.xlsx');
   };
 
   const handleCsvImport = async () => {
     if (!csvData) return;
-    const res = await apiFetch('/api/students/import', {
-      method: 'POST',
-      body: JSON.stringify({ rows: csvData.rows }),
-    });
-    if (res.errors?.length) {
-      const errText = res.errors.map((e: any) => `Row ${e.row}: ${e.message}`).join('\n');
-      downloadBlob(new Blob([errText], { type: 'text/plain' }), 'import-errors.txt');
-      toast.warning(`Imported with ${res.errors.length} errors. See downloaded report.`);
-    } else {
-      toast.success(`Imported ${res.imported} students`);
+    try {
+      const res = await apiFetch<{
+        importedCount: number;
+        createdBatchesCount: number;
+        createdBatches: string[];
+        createdCredentials: Array<{
+          rowNumber: number;
+          fullName: string;
+          username: string;
+          password: string;
+          batchName: string;
+          parentAccessToken: string;
+        }>;
+        errorCount: number;
+        errors: Array<{ rowNumber: number; username: string; reason: string }>;
+      }>('/api/students/import', {
+        method: 'POST',
+        body: JSON.stringify({ rows: csvData.rows }),
+      });
+
+      if (res.createdCredentials?.length > 0) {
+        const XLSX = await import('xlsx');
+        const ws = XLSX.utils.json_to_sheet(
+          res.createdCredentials.map((c) => ({
+            FullName: c.fullName,
+            Username: c.username,
+            Password: c.password,
+            Batch: c.batchName,
+            ParentAccessToken: c.parentAccessToken,
+          })),
+        );
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'Credentials');
+        XLSX.writeFile(wb, 'imported-student-credentials.xlsx');
+      }
+
+      if (res.errors?.length) {
+        const errText = res.errors.map((e) => `Row ${e.rowNumber} (${e.username}): ${e.reason}`).join('\n');
+        downloadBlob(new Blob([errText], { type: 'text/plain' }), 'import-errors.txt');
+        toast.warning(`Imported ${res.importedCount} students with ${res.errors.length} errors. Reports downloaded.`);
+      } else {
+        const batchNote = res.createdBatchesCount ? ` & created ${res.createdBatchesCount} batch(es)` : '';
+        toast.success(`Imported ${res.importedCount} students${batchNote}. Credentials Excel downloaded!`);
+      }
+      qc.invalidateQueries({ queryKey: queryKeys.students.all });
+      qc.invalidateQueries({ queryKey: queryKeys.batches.all });
+      setCsvImportOpen(false);
+      setCsvData(null);
+    } catch (err: any) {
+      toast.error(err.message || 'Import failed');
     }
-    qc.invalidateQueries({ queryKey: queryKeys.students.all });
-    setCsvImportOpen(false);
-    setCsvData(null);
   };
 
   const students: Student[] = data?.students || [];
@@ -227,9 +330,9 @@ export function StudentsPage() {
             {totalCount} enrolled students
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button variant="ghost" size="sm" onClick={() => setCsvImportOpen(true)}>
-            <Upload className="h-4 w-4 mr-2" /> Import CSV
+            <Upload className="h-4 w-4 mr-2" /> Import Excel / CSV
           </Button>
           <Button variant="ghost" size="sm" onClick={handleExport}>
             <Download className="h-4 w-4 mr-2" /> Export
@@ -515,20 +618,29 @@ export function StudentsPage() {
         </form>
       </Modal>
 
-      {/* CSV Import Modal */}
-      <Modal open={csvImportOpen} onClose={() => { setCsvImportOpen(false); setCsvData(null); }} title="Import Students from CSV">
+      {/* Excel / CSV Import Modal */}
+      <Modal open={csvImportOpen} onClose={() => { setCsvImportOpen(false); setCsvData(null); }} title="Import Students from Excel / CSV">
         <div className="space-y-4">
           <div className="p-4 bg-[var(--color-surface-elevated)] rounded-xl text-sm space-y-2">
-            <p className="font-medium">Required columns:</p>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="font-medium">Columns:</p>
+              <Button type="button" variant="ghost" size="sm" onClick={handleDownloadSampleExcel}>
+                <Download className="h-3.5 w-3.5 mr-1.5" /> Download Sample Excel (.xlsx)
+              </Button>
+            </div>
             <code className="text-xs block">fullName, username, password, email, phone, parentName, parentPhone, batchName</code>
-            <p className="text-[var(--color-text-secondary)]">The <code>batchName</code> column will auto-create new batches if they don't exist. Max 500 rows.</p>
+            <p className="text-xs text-[var(--color-text-secondary)]">
+              • <code>batchName</code> automatically creates new batches if they don&apos;t exist.<br />
+              • Leave <code>username</code> or <code>password</code> blank to auto-generate credentials (a credentials Excel sheet downloads automatically after import).<br />
+              • Max 500 rows per upload.
+            </p>
           </div>
           <div className="border-2 border-dashed border-[var(--color-border)] rounded-xl p-8 text-center">
             <Upload className="h-8 w-8 mx-auto mb-3 text-[var(--color-text-secondary)]" />
-            <p className="text-sm text-[var(--color-text-secondary)] mb-3">Drop a CSV file here or click to browse</p>
-            <input type="file" accept=".csv" className="hidden" id="csv-upload" onChange={handleCsvUpload} />
+            <p className="text-sm text-[var(--color-text-secondary)] mb-3">Drop an Excel (.xlsx, .xls) or CSV file here or click to browse</p>
+            <input type="file" accept=".xlsx,.xls,.csv" className="hidden" id="csv-upload" onChange={handleFileUpload} />
             <Button type="button" variant="ghost" size="sm" onClick={() => document.getElementById('csv-upload')?.click()}>
-              Choose File
+              Choose Excel / CSV File
             </Button>
           </div>
 

@@ -343,6 +343,26 @@ studentRoutes.delete('/:id', async (c) => {
   return c.json({ ok: true });
 });
 
+function makeUniqueUsername(fullName: string, used: Set<string>): string {
+  const baseRaw = fullName
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 24);
+  const base = baseRaw.length >= 3 ? baseRaw : `student.${baseRaw || 'user'}`;
+  if (!used.has(base)) return base;
+  let suffix = 1;
+  while (used.has(`${base}${suffix}`)) suffix++;
+  return `${base}${suffix}`;
+}
+
+function makeRandomPassword(length = 8): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#';
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => chars[b % chars.length]).join('');
+}
+
 studentRoutes.post('/import', async (c) => {
   const body = await c.req.json().catch(() => null);
   const parsed = csvImportStudentsSchema.safeParse(body);
@@ -355,34 +375,57 @@ studentRoutes.post('/import', async (c) => {
   const usedUsernames = new Set(existingUsers.map((u) => u.username.toLowerCase()));
 
   const errors: Array<{ rowNumber: number; username: string; reason: string }> = [];
+  const createdBatches: string[] = [];
+  const createdCredentials: Array<{
+    rowNumber: number;
+    fullName: string;
+    username: string;
+    password: string;
+    batchName: string;
+    parentAccessToken: string;
+  }> = [];
   let importedCount = 0;
 
   for (const row of parsed.data.rows) {
-    const uname = row.username.toLowerCase();
-    if (!/^[a-zA-Z0-9._-]+$/.test(row.username)) {
-      errors.push({ rowNumber: row.rowNumber, username: row.username, reason: 'Invalid username characters' });
+    const rawUsername = (row.username ?? '').trim();
+    const uname = rawUsername
+      ? rawUsername.toLowerCase()
+      : makeUniqueUsername(row.fullName, usedUsernames);
+
+    if (rawUsername && (rawUsername.length < 3 || !/^[a-zA-Z0-9._-]+$/.test(rawUsername))) {
+      errors.push({ rowNumber: row.rowNumber, username: rawUsername, reason: 'Username must be >= 3 chars (letters, numbers, ., _, -)' });
       continue;
     }
     if (usedUsernames.has(uname)) {
-      errors.push({ rowNumber: row.rowNumber, username: row.username, reason: 'Username already exists' });
+      errors.push({ rowNumber: row.rowNumber, username: uname, reason: 'Username already exists' });
       continue;
     }
-    let batchId = batchByName.get(row.batchName.toLowerCase());
+
+    const rawPassword = (row.password ?? '').trim();
+    if (rawPassword && rawPassword.length < 6) {
+      errors.push({ rowNumber: row.rowNumber, username: uname, reason: 'Password must be at least 6 characters (or leave blank to auto-generate)' });
+      continue;
+    }
+    const plainPassword = rawPassword || makeRandomPassword(8);
+
+    const batchName = (row.batchName ?? '').trim() || 'General';
+    let batchId = batchByName.get(batchName.toLowerCase());
     if (!batchId) {
-      // Auto-create missing batch on CSV import
+      // Auto-create missing batch on Excel/CSV import
       batchId = generateId('bat');
       await db.insert(batches).values({
         id: batchId,
-        name: row.batchName,
-        description: 'Created via CSV import',
+        name: batchName,
+        description: 'Created via Excel/CSV import',
         startDate: new Date().toISOString().slice(0, 10),
         isActive: true,
       });
-      batchByName.set(row.batchName.toLowerCase(), batchId);
+      batchByName.set(batchName.toLowerCase(), batchId);
+      createdBatches.push(batchName);
     }
 
     const id = generateId('stu');
-    const { hashHex, saltHex } = await hashPassword(row.password);
+    const { hashHex, saltHex } = await hashPassword(plainPassword);
     const parentToken = generateToken(16);
     const pctNum = row.targetPercentile !== null && row.targetPercentile !== '' ? Number(row.targetPercentile) : null;
 
@@ -412,16 +455,31 @@ studentRoutes.post('/import', async (c) => {
     });
 
     usedUsernames.add(uname);
+    createdCredentials.push({
+      rowNumber: row.rowNumber,
+      fullName: row.fullName,
+      username: uname,
+      password: plainPassword,
+      batchName,
+      parentAccessToken: parentToken,
+    });
     importedCount++;
   }
 
   await writeAuditLog(db, {
     actorId: c.get('user')!.id,
-    action: 'STUDENTS_CSV_IMPORT',
+    action: 'STUDENTS_BULK_IMPORT',
     entityType: 'student',
     entityId: 'bulk',
-    details: { importedCount, errorCount: errors.length },
+    details: { importedCount, createdBatchesCount: createdBatches.length, errorCount: errors.length },
   });
 
-  return c.json({ importedCount, errorCount: errors.length, errors });
+  return c.json({
+    importedCount,
+    createdBatchesCount: createdBatches.length,
+    createdBatches,
+    createdCredentials,
+    errorCount: errors.length,
+    errors,
+  });
 });
