@@ -230,21 +230,25 @@ export function TestsListPage() {
           return;
         }
         if (saveToRepo) {
-          const uploaded = await uploadFileToR2(localFile, 'test-repo');
-          const ext = localFile.name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'docx';
-          await apiFetch('/api/tests/repo', {
-            method: 'POST',
-            body: JSON.stringify({
-              title: formValues.title.trim() || localFile.name.replace(/\.(docx|pdf)$/i, ''),
-              fileName: localFile.name,
-              fileType: ext,
-              r2Key: uploaded.key,
-              fileSize: uploaded.size,
-              category: formValues.category.trim() || 'Mixed',
-              questionCount: parsed.questions.length,
-            }),
-          });
-          qc.invalidateQueries({ queryKey: ['test-repo'] });
+          try {
+            const uploaded = await uploadFileToR2(localFile, 'test-repo');
+            const ext = localFile.name.toLowerCase().endsWith('.pdf') ? 'pdf' : 'docx';
+            await apiFetch('/api/tests/repo', {
+              method: 'POST',
+              body: JSON.stringify({
+                title: formValues.title.trim() || localFile.name.replace(/\.(docx|pdf)$/i, ''),
+                fileName: localFile.name,
+                fileType: ext,
+                r2Key: uploaded.key,
+                fileSize: uploaded.size,
+                category: formValues.category.trim() || 'Mixed',
+                questionCount: parsed.questions.length,
+              }),
+            });
+            qc.invalidateQueries({ queryKey: ['test-repo'] });
+          } catch (repoErr: any) {
+            toast.warning(`Could not save copy to Test Repository: ${repoErr?.message || 'Storage error'}`);
+          }
         }
         await createFromParsedQuestions(formValues, parsed.questions, localFile.name.replace(/\.(docx|pdf)$/i, ''));
       } else if (createMode === 'repo') {
